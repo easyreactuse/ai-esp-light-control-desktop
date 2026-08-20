@@ -1,0 +1,47 @@
+.flow-icon {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #ef4b4b;
+  color: #fff;
+  box-shadow: 0 0 22px #ef4b4b55;
+  animation: flow-hue 8s linear infinite;
+}
+
+.flow-strip {
+  display: flex;
+  height: 48px;
+  padding: 9px;
+  gap: 5px;
+  border-radius: 10px;
+  background: #0a101b;
+}
+
+.flow-strip i {
+  flex: 1;
+  border-radius: 5px;
+  background: #ef4b4b;
+  animation: flow-hue 8s linear infinite;
+}
+
+.mode-description {
+  margin-top: 12px;
+  color: #7f8a9e;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.flow-button {
+  background: linear-gradient(100deg, #d34775, #714dcc);
+  animation: flow-button 8s linear infinite;
+}
+
+@keyframes flow-hue {
+  to { filter: hue-rotate(360deg); }
+}
+
+@keyframes flow-button {
+  50% { filter: hue-rotate(90deg); }
+}

@@ -1,0 +1,75 @@
+{
+  "name": "ble-light-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ESP RGB Light BLE desktop controller",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && cross-env ELECTRON_RUN_AS_NODE= VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
+    "build": "tsc -b && vite build",
+    "test": "node --test electron/*.test.cjs",
+    "desktop": "npm run build && cross-env ELECTRON_RUN_AS_NODE= electron .",
+    "hooks:install": "cross-env ELECTRON_RUN_AS_NODE= electron . --install-hooks",
+    "dist": "npm run build && electron-builder"
+  },
+  "dependencies": {
+    "@stoprocent/noble": "^2.7.1",
+    "@vitejs/plugin-react": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "vite": "latest"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "concurrently": "latest",
+    "cross-env": "latest",
+    "electron": "latest",
+    "electron-builder": "latest",
+    "typescript": "latest",
+    "wait-on": "latest"
+  },
+  "build": {
+    "appId": "io.esp.lightcontrol",
+    "productName": "ESP Light Control",
+    "npmRebuild": false,
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "node_modules/@stoprocent/noble/**"
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "icon.icns",
+      "extendInfo": {
+        "NSBluetoothAlwaysUsageDescription": "用于扫描、绑定并控制您的 ESP 蓝牙灯光设备。"
+      },
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "target": "nsis",
+      "icon": "icon.ico"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "icon": "icon.png"
+    }
+  }
+}

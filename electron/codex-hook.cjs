@@ -1,0 +1,109 @@
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+
+const dataDir = process.env.CODEX_BLE_LIGHT_DATA_DIR || path.join(os.homedir(), '.codex', 'ble-light-desktop')
+const statePath = path.join(dataDir, 'state.json')
+const logPath = path.join(dataDir, 'hook.log')
+const fallbackEvent = process.argv[2] || ''
+const stateVersion = 6
+const completedTaskExpiryMs = 5 * 60 * 1000
+
+function readStdin() {
+  try { return fs.readFileSync(0, 'utf8') } catch { return '' }
+}
+
+function readState() {
+  try {
+    const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+    // Older versions inferred failures from assistant text. Do not let those
+    // derived, false-positive task states keep the aggregate red after upgrading.
+    if (state.schema_version !== stateVersion) return { aggregate_state: 'off', updated_at: 0, tasks: {} }
+    return state
+  }
+  catch { return { aggregate_state: 'off', updated_at: 0, tasks: {} } }
+}
+
+function eventState(eventName) {
+  if (eventName === 'UserPromptSubmit' || eventName === 'PreToolUse' || eventName === 'PostToolUse') return 'running'
+  if (eventName === 'SessionStart') return 'complete'
+  if (eventName === 'PermissionRequest') return 'error'
+  if (eventName === 'Stop' || eventName === 'SubagentStop') return 'complete'
+  return 'off'
+}
+
+function taskId(payload) {
+  return String(payload.session_id || payload.conversation_id || payload.thread_id || payload.turn_id || payload.cwd || 'default')
+}
+
+function aggregate(tasks) {
+  const values = Object.values(tasks)
+  if (values.some((task) => task.state === 'error')) return 'error'
+  if (values.some((task) => task.state === 'running')) return 'running'
+  if (values.some((task) => task.state === 'complete')) return 'complete'
+  return 'off'
+}
+
+function writeAtomic(filePath, data) {
+  const temporary = `${filePath}.${process.pid}.tmp`
+  fs.writeFileSync(temporary, data, 'utf8')
+  fs.renameSync(temporary, filePath)
+}
+
+const input = readStdin()
+try {
+  const payload = input ? JSON.parse(input) : {}
+  const eventName = String(payload.hook_event_name || fallbackEvent)
+  const state = eventState(eventName)
+  const snapshot = readState()
+  const id = taskId(payload)
+  const now = Date.now()
+  const tasks = { ...(snapshot.tasks || {}) }
+  const trackedSessionEnded = state === 'off' && Object.prototype.hasOwnProperty.call(tasks, id)
+
+  if (state === 'off' && !trackedSessionEnded) {
+    // Codex may emit SessionEnd for an old task long after this hook has pruned
+    // it. That event says nothing about currently tracked tasks, so it must not
+    // turn an empty aggregate into a global "off" state.
+    fs.mkdirSync(dataDir, { recursive: true })
+    fs.appendFileSync(logPath, `${new Date(now).toISOString()} event=${eventName} state=${snapshot.aggregate_state || 'off'} task=${id} ignored=untracked\n`)
+  } else {
+    if (state === 'off') delete tasks[id]
+    else tasks[id] = { state, event: eventName, workspace: payload.cwd || payload.workspace || null, updated_at: now }
+
+    // Completed sessions are only relevant during the completion-to-idle window.
+    // Without pruning, an unrelated event could make an old completed task look
+    // newly completed and turn the light green again.
+    for (const [taskKey, task] of Object.entries(tasks)) {
+      if (task.state === 'complete' && now - Number(task.updated_at || 0) >= completedTaskExpiryMs) {
+        delete tasks[taskKey]
+      }
+    }
+
+    const aggregateState = aggregate(tasks)
+    const aggregateUpdatedAt = aggregateState === 'off'
+      ? now
+      : Math.max(...Object.values(tasks)
+        .filter((task) => task.state === aggregateState)
+        .map((task) => Number(task.updated_at) || now))
+
+    const next = {
+      schema_version: stateVersion,
+      aggregate_state: aggregateState,
+      updated_at: aggregateUpdatedAt,
+      last_event: eventName,
+      last_payload: payload,
+      tasks,
+    }
+    fs.mkdirSync(dataDir, { recursive: true })
+    writeAtomic(statePath, `${JSON.stringify(next, null, 2)}\n`)
+    fs.appendFileSync(logPath, `${new Date(now).toISOString()} event=${eventName} state=${next.aggregate_state} task=${id}\n`)
+  }
+} catch (error) {
+  try {
+    fs.mkdirSync(dataDir, { recursive: true })
+    fs.appendFileSync(logPath, `${new Date().toISOString()} event=${fallbackEvent} result=error detail=${String(error)}\n`)
+  } catch { /* The hook must never block Codex. */ }
+}
+
+process.stdout.write('{}\n')

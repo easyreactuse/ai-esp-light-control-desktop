@@ -1,0 +1,62 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { spawnSync } = require('node:child_process')
+const test = require('node:test')
+
+const hookPath = path.join(__dirname, 'codex-hook.cjs')
+
+function makeDataDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), 'codex-light-hook-'))
+}
+
+function runHook(dataDir, eventName, sessionId) {
+  const result = spawnSync(process.execPath, [hookPath, eventName], {
+    input: JSON.stringify({ hook_event_name: eventName, session_id: sessionId, cwd: '/tmp/workspace' }),
+    encoding: 'utf8',
+    env: { ...process.env, CODEX_BLE_LIGHT_DATA_DIR: dataDir },
+  })
+  assert.equal(result.status, 0, result.stderr)
+}
+
+test('an untracked SessionEnd preserves the current aggregate state', () => {
+  const dataDir = makeDataDir()
+  const statePath = path.join(dataDir, 'state.json')
+  const original = `${JSON.stringify({
+    schema_version: 6,
+    aggregate_state: 'running',
+    updated_at: Date.now(),
+    last_event: 'PreToolUse',
+    last_payload: { session_id: 'current-task' },
+    tasks: {
+      'current-task': { state: 'running', event: 'PreToolUse', workspace: '/tmp/workspace', updated_at: Date.now() },
+    },
+  }, null, 2)}\n`
+  fs.writeFileSync(statePath, original)
+
+  runHook(dataDir, 'SessionEnd', 'old-task')
+
+  assert.equal(fs.readFileSync(statePath, 'utf8'), original)
+  assert.match(fs.readFileSync(path.join(dataDir, 'hook.log'), 'utf8'), /ignored=untracked/)
+})
+
+test('a tracked SessionEnd removes that task and turns an empty aggregate off', () => {
+  const dataDir = makeDataDir()
+  fs.writeFileSync(path.join(dataDir, 'state.json'), `${JSON.stringify({
+    schema_version: 6,
+    aggregate_state: 'complete',
+    updated_at: Date.now(),
+    last_event: 'Stop',
+    last_payload: { session_id: 'current-task' },
+    tasks: {
+      'current-task': { state: 'complete', event: 'Stop', workspace: '/tmp/workspace', updated_at: Date.now() },
+    },
+  })}\n`)
+
+  runHook(dataDir, 'SessionEnd', 'current-task')
+
+  const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'off')
+  assert.deepEqual(state.tasks, {})
+})
