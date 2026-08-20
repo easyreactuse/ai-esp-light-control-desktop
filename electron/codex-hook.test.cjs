@@ -24,7 +24,7 @@ test('an untracked SessionEnd preserves the current aggregate state', () => {
   const dataDir = makeDataDir()
   const statePath = path.join(dataDir, 'state.json')
   const original = `${JSON.stringify({
-    schema_version: 6,
+    schema_version: 7,
     aggregate_state: 'running',
     updated_at: Date.now(),
     last_event: 'PreToolUse',
@@ -44,7 +44,7 @@ test('an untracked SessionEnd preserves the current aggregate state', () => {
 test('a tracked SessionEnd removes that task and turns an empty aggregate off', () => {
   const dataDir = makeDataDir()
   fs.writeFileSync(path.join(dataDir, 'state.json'), `${JSON.stringify({
-    schema_version: 6,
+    schema_version: 7,
     aggregate_state: 'complete',
     updated_at: Date.now(),
     last_event: 'Stop',
@@ -59,4 +59,27 @@ test('a tracked SessionEnd removes that task and turns an empty aggregate off', 
   const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
   assert.equal(state.aggregate_state, 'off')
   assert.deepEqual(state.tasks, {})
+})
+
+test('opening Codex without a prompt is idle and removes stale running tasks', () => {
+  const dataDir = makeDataDir()
+  const statePath = path.join(dataDir, 'state.json')
+  fs.writeFileSync(statePath, `${JSON.stringify({
+    schema_version: 7,
+    aggregate_state: 'running',
+    updated_at: Date.now() - 5 * 60 * 1000,
+    last_event: 'PreToolUse',
+    last_payload: { session_id: 'stale-task' },
+    tasks: {
+      'stale-task': { state: 'running', event: 'PreToolUse', workspace: '/tmp/workspace', updated_at: Date.now() - 5 * 60 * 1000 },
+    },
+  })}\n`)
+
+  runHook(dataDir, 'SessionStart', 'new-session')
+
+  const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+  assert.equal(state.aggregate_state, 'idle')
+  assert.deepEqual(state.tasks, {
+    'new-session': { state: 'idle', event: 'SessionStart', workspace: '/tmp/workspace', updated_at: state.tasks['new-session'].updated_at },
+  })
 })

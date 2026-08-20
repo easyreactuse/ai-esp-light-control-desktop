@@ -19,8 +19,8 @@ function handleSystemResume() {
 }
 
 const HOOK_MARKER = 'codex-light-hook'
-const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V7'
-const HOOK_STATE_VERSION = 6
+const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V8'
+const HOOK_STATE_VERSION = 7
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Stop', 'SubagentStop', 'SessionEnd']
 const IDLE_AFTER_MS = 5 * 60 * 1000
 const DEFAULT_CODEX_COMMANDS = {
@@ -207,7 +207,8 @@ async function readLastHookState() {
     const snapshot = JSON.parse(await fs.readFile(hookStatePath(), 'utf8'))
     if (snapshot.schema_version !== HOOK_STATE_VERSION) return null
     const updatedAt = Number(snapshot.updated_at) || Date.now()
-    const idle = snapshot.aggregate_state === 'complete' && Date.now() - updatedAt >= IDLE_AFTER_MS
+    const idle = (snapshot.aggregate_state === 'complete' || snapshot.aggregate_state === 'running')
+      && Date.now() - updatedAt >= IDLE_AFTER_MS
     return {
       kind: idle ? 'idle' : (snapshot.aggregate_state || 'off'),
       payload: snapshot.last_payload || {},

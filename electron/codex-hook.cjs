@@ -6,8 +6,9 @@ const dataDir = process.env.CODEX_BLE_LIGHT_DATA_DIR || path.join(os.homedir(), 
 const statePath = path.join(dataDir, 'state.json')
 const logPath = path.join(dataDir, 'hook.log')
 const fallbackEvent = process.argv[2] || ''
-const stateVersion = 6
+const stateVersion = 7
 const completedTaskExpiryMs = 5 * 60 * 1000
+const runningTaskExpiryMs = 5 * 60 * 1000
 
 function readStdin() {
   try { return fs.readFileSync(0, 'utf8') } catch { return '' }
@@ -26,7 +27,8 @@ function readState() {
 
 function eventState(eventName) {
   if (eventName === 'UserPromptSubmit' || eventName === 'PreToolUse' || eventName === 'PostToolUse') return 'running'
-  if (eventName === 'SessionStart') return 'complete'
+  // Opening Codex creates a session, but does not mean it has started a task.
+  if (eventName === 'SessionStart') return 'idle'
   if (eventName === 'PermissionRequest') return 'error'
   if (eventName === 'Stop' || eventName === 'SubagentStop') return 'complete'
   return 'off'
@@ -41,6 +43,7 @@ function aggregate(tasks) {
   if (values.some((task) => task.state === 'error')) return 'error'
   if (values.some((task) => task.state === 'running')) return 'running'
   if (values.some((task) => task.state === 'complete')) return 'complete'
+  if (values.some((task) => task.state === 'idle')) return 'idle'
   return 'off'
 }
 
@@ -75,7 +78,9 @@ try {
     // Without pruning, an unrelated event could make an old completed task look
     // newly completed and turn the light green again.
     for (const [taskKey, task] of Object.entries(tasks)) {
-      if (task.state === 'complete' && now - Number(task.updated_at || 0) >= completedTaskExpiryMs) {
+      const age = now - Number(task.updated_at || 0)
+      if ((task.state === 'complete' && age >= completedTaskExpiryMs)
+          || (task.state === 'running' && age >= runningTaskExpiryMs)) {
         delete tasks[taskKey]
       }
     }
