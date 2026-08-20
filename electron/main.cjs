@@ -19,7 +19,7 @@ function handleSystemResume() {
 }
 
 const HOOK_MARKER = 'codex-light-hook'
-const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V8'
+const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V9'
 const HOOK_STATE_VERSION = 7
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Stop', 'SubagentStop', 'SessionEnd']
 const IDLE_AFTER_MS = 5 * 60 * 1000

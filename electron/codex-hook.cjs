@@ -25,10 +25,11 @@ function readState() {
   catch { return { aggregate_state: 'off', updated_at: 0, tasks: {} } }
 }
 
-function eventState(eventName) {
+function eventState(eventName, payload) {
   if (eventName === 'UserPromptSubmit' || eventName === 'PreToolUse' || eventName === 'PostToolUse') return 'running'
   // Opening Codex creates a session, but does not mean it has started a task.
-  if (eventName === 'SessionStart') return 'idle'
+  // `compact` is different: Codex emits it while continuing an active turn.
+  if (eventName === 'SessionStart') return payload.source === 'compact' ? 'running' : 'idle'
   if (eventName === 'PermissionRequest') return 'error'
   if (eventName === 'Stop' || eventName === 'SubagentStop') return 'complete'
   return 'off'
@@ -57,7 +58,7 @@ const input = readStdin()
 try {
   const payload = input ? JSON.parse(input) : {}
   const eventName = String(payload.hook_event_name || fallbackEvent)
-  const state = eventState(eventName)
+  const state = eventState(eventName, payload)
   const snapshot = readState()
   const id = taskId(payload)
   const now = Date.now()

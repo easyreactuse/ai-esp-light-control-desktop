@@ -32,7 +32,7 @@
 - 需要处理：红色闪烁
 - Codex 会话关闭：熄灯
 
-状态判断采用事件驱动：仅 `UserPromptSubmit`、`PreToolUse` 和 `PostToolUse` 表示运行中；单纯打开 Codex 的 `SessionStart` 表示闲置，`Stop` / `SubagentStop` 表示完成。完成或运行状态连续 5 分钟没有任何新 Hook 事件会转为闲置，避免异常退出留下旧的“运行中”状态；任意新事件都会取消等待。`PermissionRequest` 表示需要处理。应用不再分析最终回复文本，因此问号、“错误”或 `failed` 等词不会造成误判。正常退出、归档或结束会话可以触发熄灯；进程被操作系统强制结束时，Hook 可能来不及执行。
+状态判断采用事件驱动：`UserPromptSubmit`、`PreToolUse` 和 `PostToolUse` 表示运行中；单纯打开或恢复 Codex 的 `SessionStart` 表示闲置，而上下文压缩期间的 `SessionStart(source: compact)` 仍表示运行中，`Stop` / `SubagentStop` 表示完成。完成或运行状态连续 5 分钟没有任何新 Hook 事件会转为闲置，避免异常退出留下旧的“运行中”状态；任意新事件都会取消等待。`PermissionRequest` 表示需要处理。应用不再分析最终回复文本，因此问号、“错误”或 `failed` 等词不会造成误判。正常退出、归档或结束会话可以触发熄灯；进程被操作系统强制结束时，Hook 可能来不及执行。
 
 升级到 V5 后，Hook 会在首个新事件到来时忽略旧版根据回复文本生成的派生状态，避免历史误判让多会话聚合状态一直保持红灯。这个迁移只重置灯光状态缓存，不会删除 Codex 对话。
 

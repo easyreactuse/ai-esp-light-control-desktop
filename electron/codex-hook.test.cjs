@@ -12,8 +12,12 @@ function makeDataDir() {
 }
 
 function runHook(dataDir, eventName, sessionId) {
+  return runHookWithPayload(dataDir, eventName, { session_id: sessionId, cwd: '/tmp/workspace' })
+}
+
+function runHookWithPayload(dataDir, eventName, payload) {
   const result = spawnSync(process.execPath, [hookPath, eventName], {
-    input: JSON.stringify({ hook_event_name: eventName, session_id: sessionId, cwd: '/tmp/workspace' }),
+    input: JSON.stringify({ hook_event_name: eventName, ...payload }),
     encoding: 'utf8',
     env: { ...process.env, CODEX_BLE_LIGHT_DATA_DIR: dataDir },
   })
@@ -82,4 +86,14 @@ test('opening Codex without a prompt is idle and removes stale running tasks', (
   assert.deepEqual(state.tasks, {
     'new-session': { state: 'idle', event: 'SessionStart', workspace: '/tmp/workspace', updated_at: state.tasks['new-session'].updated_at },
   })
+})
+
+test('a compact SessionStart keeps an active turn running', () => {
+  const dataDir = makeDataDir()
+
+  runHookWithPayload(dataDir, 'SessionStart', { session_id: 'active-session', cwd: '/tmp/workspace', source: 'compact' })
+
+  const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'running')
+  assert.equal(state.tasks['active-session'].state, 'running')
 })
