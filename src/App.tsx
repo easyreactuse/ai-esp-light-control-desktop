@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { bluetoothClient, MAX_COMMAND_BYTES } from './bluetooth'
+import { LANGUAGE_STORAGE_KEY, resolveLocale, translations, type AppLocale, type LanguagePreference } from './i18n'
 import './flow.css'
+import './i18n.css'
 
 type Page = 'devices' | 'control' | 'codex'
 type ControlOutput = 'rgb' | 'traffic'
@@ -62,45 +64,47 @@ const ALL_CODEX_MAPPING: CodexMapping = {
   off: { label: 'Codex 已关闭', description: 'Codex 会话正常结束', command: '[{"output":"8_BIT_RGB","cmd":"off"},{"output":"TRAFFIC_LIGHT","light":[]}]' },
 }
 
-function validateParsedCommand(parsed: unknown): string | null {
-  if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') return '数组中的每条指令都必须是对象'
+type Copy = (typeof translations)[AppLocale]
+
+function validateParsedCommand(parsed: unknown, text: Copy): string | null {
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') return text.arrayObject
   const value = parsed as Record<string, unknown>
   if (value.output === 'TRAFFIC_LIGHT') {
     const validLights = Array.isArray(value.light) && value.light.every((light) => typeof light === 'string' && ['RED', 'YELLOW', 'GREEN'].includes(light))
     const validBlink = value.blink_ms === undefined || (Number.isInteger(value.blink_ms) && Number(value.blink_ms) >= 0 && Number(value.blink_ms) <= 60000)
     const validEffect = value.effect === undefined || (typeof value.effect === 'string' && ['steady', 'blink', 'breathe'].includes(value.effect))
     const validPeriod = value.period_ms === undefined || (Number.isInteger(value.period_ms) && Number(value.period_ms) >= 400 && Number(value.period_ms) <= 20000)
-    if (!validLights) return '交通灯指令需要有效的 light 数组'
-    if (!validBlink) return 'blink_ms 需要是 0–60000 的整数'
-    if (!validEffect) return 'effect 只能是 steady、blink 或 breathe'
-    if (!validPeriod) return 'period_ms 需要是 400–20000 的整数'
-    if (value.effect === 'blink' && !(Number(value.blink_ms) > 0)) return 'blink 模式需要大于 0 的 blink_ms'
+    if (!validLights) return text.invalidLights
+    if (!validBlink) return text.invalidBlink
+    if (!validEffect) return text.invalidEffect
+    if (!validPeriod) return text.invalidPeriod
+    if (value.effect === 'blink' && !(Number(value.blink_ms) > 0)) return text.blinkNeedsInterval
     return null
   }
-  if (value.output !== undefined && value.output !== '8_BIT_RGB') return 'output 只能是 8_BIT_RGB 或 TRAFFIC_LIGHT'
-  if (typeof value.cmd !== 'string') return 'RGB 指令需要字符串类型的 cmd 字段'
+  if (value.output !== undefined && value.output !== '8_BIT_RGB') return text.invalidOutput
+  if (typeof value.cmd !== 'string') return text.missingRgbCommand
   return null
 }
 
-function validateProtocolCommand(command: string) {
+function validateProtocolCommand(command: string, text: Copy) {
   const bytes = encoder.encode(command).byteLength
-  if (bytes > MAX_COMMAND_BYTES) return { valid: false, bytes, message: `超过 ${MAX_COMMAND_BYTES} 字节限制` }
+  if (bytes > MAX_COMMAND_BYTES) return { valid: false, bytes, message: `${text.byteLimit}: ${MAX_COMMAND_BYTES}` }
   try {
     const parsed: unknown = JSON.parse(command)
     if (Array.isArray(parsed)) {
-      if (parsed.length === 0) return { valid: false, bytes, message: '命令数组不能为空' }
+      if (parsed.length === 0) return { valid: false, bytes, message: text.emptyArray }
       for (let index = 0; index < parsed.length; index += 1) {
-        const error = validateParsedCommand(parsed[index])
-        if (error) return { valid: false, bytes, message: `第 ${index + 1} 条：${error}` }
+        const error = validateParsedCommand(parsed[index], text)
+        if (error) return { valid: false, bytes, message: `${text.item} ${index + 1}${text.itemSuffix}: ${error}` }
       }
-      return { valid: true, bytes, message: `${parsed.length} 条指令将同时执行` }
+      return { valid: true, bytes, message: `${parsed.length} ${text.simultaneous}` }
     }
-    const error = validateParsedCommand(parsed)
+    const error = validateParsedCommand(parsed, text)
     return error
       ? { valid: false, bytes, message: error }
-      : { valid: true, bytes, message: '指令格式正确' }
+      : { valid: true, bytes, message: text.commandValid }
   } catch {
-    return { valid: false, bytes, message: 'JSON 格式不正确' }
+    return { valid: false, bytes, message: text.invalidJson }
   }
 }
 
@@ -123,9 +127,19 @@ function parseColor(hex: string) {
   }
 }
 
-function friendlyError(error: unknown) {
-  if (error instanceof DOMException && error.name === 'NotFoundError') return '已取消选择设备'
-  return error instanceof Error ? error.message : String(error)
+function friendlyError(error: unknown, locale: AppLocale, text: Copy) {
+  if (error instanceof DOMException && error.name === 'NotFoundError') return text.selectionCancelled
+  const message = error instanceof Error ? error.message : String(error)
+  if (locale === 'zh-CN') return message
+  const knownErrors: Record<string, string> = {
+    '设备连接已断开': 'The device disconnected', '正在扫描设备，请先完成或取消当前选择': 'A scan is already in progress; finish or cancel it first',
+    '设备已离开扫描范围，请重新扫描': 'The device is no longer in range; scan again', '连接失败': 'Connection failed', '已取消选择设备': 'Device selection cancelled',
+    '无法开始自动连接': 'Automatic connection could not start', '未获得蓝牙权限，请在系统设置中允许 AI ESP LIGHT CONTROL 使用蓝牙': 'Bluetooth access is denied. Allow AI ESP LIGHT CONTROL in system settings.',
+    '蓝牙已关闭': 'Bluetooth is turned off', '正在连接设备': 'A device connection is already in progress', '连接已取消': 'Connection cancelled',
+    '未找到 AI ESP LIGHT CONTROL 控制特征': 'The AI ESP LIGHT CONTROL characteristic was not found', '请先连接设备': 'Connect a device first',
+    '发送指令超时，请重试': 'Sending the command timed out; try again', '读取设备响应超时，请重试': 'Reading the device response timed out; try again', '应用正在退出': 'The app is closing',
+  }
+  return knownErrors[message] || message.replace(/^指令必须为 1–(\d+) 字节，当前 (\d+) 字节$/, 'The command must be 1–$1 bytes; current size: $2 bytes')
 }
 
 function rememberCommand(command: string, owner: CommandOwner) {
@@ -140,6 +154,12 @@ function readLastCommandOwner() {
 }
 
 export default function App() {
+  const [languagePreference, setLanguagePreference] = useState<LanguagePreference>(() => {
+    const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY)
+    return saved === 'zh-CN' || saved === 'en' || saved === 'system' ? saved : 'system'
+  })
+  const locale = resolveLocale(languagePreference)
+  const text = translations[locale]
   const [page, setPage] = useState<Page>('devices')
   const [controlOutput, setControlOutput] = useState<ControlOutput>('rgb')
   const [savedDevice, setSavedDevice] = useState<SavedDevice | null>(null)
@@ -205,9 +225,14 @@ export default function App() {
   })
   const [integration, setIntegration] = useState<{ installed: boolean; upgraded?: boolean; path: string; logPath: string } | null>(null)
   const [codexState, setCodexState] = useState<CodexState>('off')
-  const [lastCodexEvent, setLastCodexEvent] = useState<string>('尚未收到 Codex 事件')
+  const [lastCodexEvent, setLastCodexEvent] = useState<{ receivedAt: string; kind: CodexState } | null>(null)
   const lastHookStateLoaded = useRef(false)
   const commandInFlight = useRef(false)
+
+  useEffect(() => {
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, languagePreference)
+    document.documentElement.lang = locale
+  }, [languagePreference, locale])
 
   useEffect(() => bluetoothClient.onConnectionChange((isConnected, device) => {
     setConnected(isConnected)
@@ -227,8 +252,8 @@ export default function App() {
       const device = state.savedDevice || state.device
       if (!device) return
       setSavedDevice(device)
-    }).catch((error) => setNotice(`同步蓝牙状态失败：${friendlyError(error)}`))
-  }, [])
+    }).catch((error) => setNotice(`${text.syncBluetoothFailed}: ${friendlyError(error, locale, text)}`))
+  }, [locale, text])
 
   useEffect(() => {
     localStorage.setItem(CODEX_SETTINGS_KEY, JSON.stringify({ enabled: automationEnabled, mapping: codexMapping }))
@@ -237,32 +262,32 @@ export default function App() {
       mapping: codexMapping,
       lastCommand: localStorage.getItem(LAST_COMMAND_KEY),
       lastCommandOwner: readLastCommandOwner(),
-    }).catch((error) => setNotice(`同步 Codex 设置失败：${friendlyError(error)}`))
-  }, [automationEnabled, codexMapping])
+    }).catch((error) => setNotice(`${text.syncCodexFailed}: ${friendlyError(error, locale, text)}`))
+  }, [automationEnabled, codexMapping, locale, text])
 
   useEffect(() => {
     window.codexIntegration.getStatus().then((status) => {
       setIntegration(status)
-      if (status.upgraded) setNotice('Codex 联动已升级为本地 Hook 程序；请在 Codex 中重新运行 /hooks 并信任新命令')
-    }).catch((error) => setNotice(friendlyError(error)))
-  }, [])
+      if (status.upgraded) setNotice(text.hooksUpgraded)
+    }).catch((error) => setNotice(friendlyError(error, locale, text)))
+  }, [locale, text])
 
   useEffect(() => {
     const handleStatus = (event: CodexHookStatus) => {
       const nextState = event.kind
       setCodexState(nextState)
-      setLastCodexEvent(`${new Date(event.receivedAt).toLocaleTimeString('zh-CN', { hour12: false })} · ${codexMapping[nextState].label}`)
+      setLastCodexEvent({ receivedAt: event.receivedAt, kind: nextState })
     }
     if (!lastHookStateLoaded.current) {
       lastHookStateLoaded.current = true
       window.codexIntegration.getLastState().then((state) => { if (state) handleStatus(state) }).catch(() => {})
     }
     return window.codexIntegration.onStatus(handleStatus)
-  }, [codexMapping])
+  }, [])
 
   const jsonState = useMemo(() => {
-    return validateProtocolCommand(customJson)
-  }, [customJson])
+    return validateProtocolCommand(customJson, text)
+  }, [customJson, text])
 
   async function startBinding(preferredId?: string, replace = false) {
     setBusy(true)
@@ -274,10 +299,10 @@ export default function App() {
       const info = await bluetoothClient.bind(preferredId)
       setSavedDevice(info)
       setScanning(false)
-      setNotice(`已连接 ${info.name}`)
+      setNotice(`${text.connectedTo} ${info.name}`)
     } catch (error) {
       setScanning(false)
-      setNotice(friendlyError(error))
+      setNotice(friendlyError(error, locale, text))
     } finally {
       setReplacingDevice(false)
       setBusy(false)
@@ -302,7 +327,7 @@ export default function App() {
     localStorage.removeItem(LAST_COMMAND_OWNER_KEY)
     setSavedDevice(null)
     setConnected(false)
-    setNotice('已解除绑定')
+    setNotice(text.unbound)
     setBusy(false)
   }
 
@@ -315,11 +340,11 @@ export default function App() {
       let ok = true
       try { ok = JSON.parse(response).ok !== false } catch { ok = false }
       if (ok) rememberCommand(outgoing, { owner: 'manual' })
-      setLogs((previous) => [{ time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), command: outgoing, response, ok }, ...previous].slice(0, 20))
-      setNotice(ok ? '指令执行成功' : `设备返回：${response}`)
+      setLogs((previous) => [{ time: new Date().toLocaleTimeString(locale, { hour12: false }), command: outgoing, response, ok }, ...previous].slice(0, 20))
+      setNotice(ok ? text.commandSucceeded : `${text.deviceReturned}: ${response}`)
     } catch (error) {
-      const response = friendlyError(error)
-      setLogs((previous) => [{ time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), command: outgoing, response, ok: false }, ...previous].slice(0, 20))
+      const response = friendlyError(error, locale, text)
+      setLogs((previous) => [{ time: new Date().toLocaleTimeString(locale, { hour12: false }), command: outgoing, response, ok: false }, ...previous].slice(0, 20))
       setNotice(response)
     } finally {
       commandInFlight.current = false
@@ -332,9 +357,9 @@ export default function App() {
     try {
       const result = await window.codexIntegration.setInstalled(!(integration?.installed ?? false))
       setIntegration({ ...result, logPath: integration?.logPath || '~/.codex/ble-light-desktop/hook.log' })
-      setNotice(result.installed ? 'Codex Hooks 已写入；请在 Codex 中使用 /hooks 检查并信任' : '已移除本应用安装的 Codex Hooks')
+      setNotice(result.installed ? text.hooksInstalled : text.hooksRemoved)
     } catch (error) {
-      setNotice(`配置 Codex Hooks 失败：${friendlyError(error)}`)
+      setNotice(`${text.hooksConfigFailed}: ${friendlyError(error, locale, text)}`)
     } finally {
       setBusy(false)
     }
@@ -345,7 +370,7 @@ export default function App() {
   }
 
   function commandIsValid(command: string) {
-    return validateProtocolCommand(command).valid
+    return validateProtocolCommand(command, text).valid
   }
 
   const solidCommand = () => send({ cmd: 'solid', ...parseColor(color), brightness, blink_ms: blinkMs })
@@ -355,6 +380,15 @@ export default function App() {
   const sendTrafficLights = () => send(trafficEffect === 'breathe'
     ? { output: 'TRAFFIC_LIGHT', light: trafficLights, effect: 'breathe', period_ms: trafficBreathePeriodMs }
     : { output: 'TRAFFIC_LIGHT', light: trafficLights, effect: trafficEffect, blink_ms: trafficEffect === 'blink' ? trafficBlinkMs : 0 })
+  const stateText: Record<CodexState, { label: string; description: string }> = {
+    idle: { label: text.stateIdle, description: text.stateIdleDesc }, running: { label: text.stateRunning, description: text.stateRunningDesc },
+    complete: { label: text.stateComplete, description: text.stateCompleteDesc }, waiting: { label: text.stateWaiting, description: text.stateWaitingDesc },
+    confirmation: { label: text.stateConfirmation, description: text.stateConfirmationDesc }, warning: { label: text.stateWarning, description: text.stateWarningDesc },
+    blocked: { label: text.stateBlocked, description: text.stateBlockedDesc }, off: { label: text.stateOff, description: text.stateOffDesc },
+  }
+  const lastCodexEventText = lastCodexEvent
+    ? `${new Date(lastCodexEvent.receivedAt).toLocaleTimeString(locale, { hour12: false })} · ${stateText[lastCodexEvent.kind].label}`
+    : text.noCodexEvent
 
   return (
     <div className="app-shell">
@@ -364,20 +398,23 @@ export default function App() {
           <div><strong>AI ESP LIGHT</strong><span>CONTROL</span></div>
         </div>
         <nav>
-          <button className={page === 'devices' ? 'active' : ''} onClick={() => setPage('devices')}><Icon name="device" /><span>设备管理</span></button>
-          <button className={page === 'control' ? 'active' : ''} onClick={() => setPage('control')}><Icon name="control" /><span>灯光控制</span></button>
-          <button className={page === 'codex' ? 'active' : ''} onClick={() => setPage('codex')}><Icon name="codex" /><span>Codex 联动</span></button>
+          <button className={page === 'devices' ? 'active' : ''} onClick={() => setPage('devices')}><Icon name="device" /><span>{text.deviceManagement}</span></button>
+          <button className={page === 'control' ? 'active' : ''} onClick={() => setPage('control')}><Icon name="control" /><span>{text.lightControl}</span></button>
+          <button className={page === 'codex' ? 'active' : ''} onClick={() => setPage('codex')}><Icon name="codex" /><span>{text.codexAutomation}</span></button>
         </nav>
         <div className="sidebar-status">
           <span className={`status-dot ${connected ? 'online' : ''}`} />
-          <div><small>设备状态</small><strong>{connected ? '已连接' : '未连接'}</strong></div>
+          <div><small>{text.deviceStatus}</small><strong>{connected ? text.connected : text.disconnected}</strong></div>
         </div>
       </aside>
 
       <main>
         <header>
-          <div><p className="eyebrow">ESP32 · BLUETOOTH LOW ENERGY</p><h1>{page === 'devices' ? '设备管理' : page === 'control' ? '灯光控制台' : 'Codex 状态联动'}</h1></div>
-          <div className={`connection-pill ${connected ? 'connected' : ''}`}><span /><span>{connected ? savedDevice?.name : '等待设备'}</span></div>
+          <div><p className="eyebrow">ESP32 · BLUETOOTH LOW ENERGY</p><h1>{page === 'devices' ? text.deviceManagement : page === 'control' ? text.deviceConsole : text.codexStatusAutomation}</h1></div>
+          <div className="header-actions">
+            <label className="language-select"><span>{text.language}</span><select aria-label={text.language} value={languagePreference} onChange={(event) => setLanguagePreference(event.target.value as LanguagePreference)}><option value="system">{text.systemLanguage}</option><option value="zh-CN">{text.simplifiedChinese}</option><option value="en">{text.english}</option></select></label>
+            <div className={`connection-pill ${connected ? 'connected' : ''}`}><span /><span>{connected ? savedDevice?.name : text.waitingForDevice}</span></div>
+          </div>
         </header>
 
         {notice && <div className="notice" role="status"><Icon name="bluetooth" />{notice}<button onClick={() => setNotice('')}>×</button></div>}
@@ -388,22 +425,22 @@ export default function App() {
               <div className="signal-orbit"><div className="device-core"><Icon name="bluetooth" /></div><i /><i /><i /></div>
               <div className="hero-copy">
                 <span className="section-tag">DEVICE PAIRING</span>
-                <h2>{savedDevice ? savedDevice.name : '绑定你的 ESP 灯光设备'}</h2>
-                <p>{savedDevice ? `设备标识 ${savedDevice.id}` : '打开设备电源并确认蓝牙广播已开启。应用只会显示支持 ESP RGB Light 服务的设备。'}</p>
+                <h2>{savedDevice ? savedDevice.name : text.bindDevice}</h2>
+                <p>{savedDevice ? `${text.deviceId} ${savedDevice.id}` : text.deviceHelp}</p>
                 <div className="hero-actions">
-                    {connected ? <><button className="primary" onClick={() => setPage('control')}>进入控制台 <span>→</span></button><button className="ghost" disabled={busy} onClick={() => startBinding(undefined, true)}>更换设备</button></> : <button className="primary" disabled={busy} onClick={() => startBinding(savedDevice?.id)}>{savedDevice ? '重新连接' : '扫描并绑定'} <span>⌁</span></button>}
-                  {savedDevice && <button className="ghost danger" disabled={busy} onClick={unbind}>解除绑定</button>}
+                    {connected ? <><button className="primary" onClick={() => setPage('control')}>{text.openConsole} <span>→</span></button><button className="ghost" disabled={busy} onClick={() => startBinding(undefined, true)}>{text.replaceDevice}</button></> : <button className="primary" disabled={busy} onClick={() => startBinding(savedDevice?.id)}>{savedDevice ? text.reconnect : text.scanAndBind} <span>⌁</span></button>}
+                  {savedDevice && <button className="ghost danger" disabled={busy} onClick={unbind}>{text.unbind}</button>}
                 </div>
               </div>
             </div>
 
             {scanning && (
               <div className="scan-panel">
-                <div className="panel-title"><div><span className="scanner-dot" /><strong>正在扫描附近设备</strong><p>{replacingDevice ? '当前绑定会保留到新设备连接成功后，再自动完成更换' : '选择一个设备以完成绑定'}</p></div><button className="ghost" onClick={cancelScan}>取消</button></div>
+                <div className="panel-title"><div><span className="scanner-dot" /><strong>{text.scanning}</strong><p>{replacingDevice ? text.replaceHelp : text.selectHelp}</p></div><button className="ghost" onClick={cancelScan}>{text.cancel}</button></div>
                 <div className="device-list">
-                  {devices.length === 0 ? <div className="empty-scan"><span className="loader" />正在发现 ESP RGB Light…</div> : devices.map((device) => (
+                  {devices.length === 0 ? <div className="empty-scan"><span className="loader" />{text.discovering}</div> : devices.map((device) => (
                     <button className="device-row" key={device.id} onClick={() => chooseDevice(device.id)}>
-                      <span className="row-icon"><Icon name="bluetooth" /></span><span><strong>{device.name}</strong><small>{device.id}</small></span><span className="bind-action">{replacingDevice ? '更换' : '绑定'} →</span>
+                      <span className="row-icon"><Icon name="bluetooth" /></span><span><strong>{device.name}</strong><small>{device.id}</small></span><span className="bind-action">{replacingDevice ? text.replace : text.bind} →</span>
                     </button>
                   ))}
                 </div>
@@ -411,77 +448,77 @@ export default function App() {
             )}
 
             <div className="info-grid">
-              <article><span>01</span><h3>打开设备</h3><p>ESP 固件启动后应广播为 ESP-RGB-LIGHT。</p></article>
-              <article><span>02</span><h3>选择并绑定</h3><p>首次连接时系统可能会请求蓝牙访问权限。</p></article>
-              <article><span>03</span><h3>开始控制</h3><p>绑定信息保存在本机，可在下次启动时快速重连。</p></article>
+              <article><span>01</span><h3>{text.powerOn}</h3><p>{text.powerOnHelp}</p></article>
+              <article><span>02</span><h3>{text.selectAndBind}</h3><p>{text.selectAndBindHelp}</p></article>
+              <article><span>03</span><h3>{text.startControl}</h3><p>{text.startControlHelp}</p></article>
             </div>
           </section>
         ) : page === 'control' ? (
           <section className="control-page">
-            {!connected && <div className="offline-banner"><span>当前没有已连接的设备</span><button onClick={() => setPage('devices')}>前往设备管理 →</button></div>}
-            <div className="output-tabs" role="tablist" aria-label="灯光输出类型">
-              <button role="tab" aria-selected={controlOutput === 'rgb'} className={controlOutput === 'rgb' ? 'active' : ''} onClick={() => setControlOutput('rgb')}>8 位 RGB</button>
-              <button role="tab" aria-selected={controlOutput === 'traffic'} className={controlOutput === 'traffic' ? 'active' : ''} onClick={() => setControlOutput('traffic')}>Traffic light</button>
+            {!connected && <div className="offline-banner"><span>{text.noConnectedDevice}</span><button onClick={() => setPage('devices')}>{text.goToDevices} →</button></div>}
+            <div className="output-tabs" role="tablist" aria-label={text.outputType}>
+              <button role="tab" aria-selected={controlOutput === 'rgb'} className={controlOutput === 'rgb' ? 'active' : ''} onClick={() => setControlOutput('rgb')}>{text.rgb8}</button>
+              <button role="tab" aria-selected={controlOutput === 'traffic'} className={controlOutput === 'traffic' ? 'active' : ''} onClick={() => setControlOutput('traffic')}>{text.trafficLight}</button>
             </div>
             {controlOutput === 'rgb' ? (
             <div className="control-grid">
               <article className="control-card solid-card">
-                <div className="card-heading"><div><span className="section-tag">SOLID COLOR</span><h2>纯色与闪烁</h2></div><div className="color-preview" style={{ background: color, boxShadow: `0 0 35px ${color}66` }} /></div>
-                <div className="color-row"><input aria-label="灯光颜色" type="color" value={color} onChange={(e) => setColor(e.target.value)} /><div><small>当前颜色</small><strong>{color.toUpperCase()}</strong></div><div className="color-values">{Object.entries(parseColor(color)).map(([key, value]) => <span key={key}>{key.toUpperCase()} {value}</span>)}</div></div>
-                <label><span>亮度 <b>{brightness}%</b></span><input type="range" min="0" max="100" value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} /></label>
-                <label><span>闪烁间隔 <b>{blinkMs === 0 ? '常亮' : `${blinkMs} ms`}</b></span><input type="range" min="0" max="2000" step="100" value={blinkMs} onChange={(e) => setBlinkMs(Number(e.target.value))} /></label>
-                <button className="primary full" disabled={!connected || busy} onClick={solidCommand}>应用纯色</button>
+                <div className="card-heading"><div><span className="section-tag">SOLID COLOR</span><h2>{text.solidAndBlink}</h2></div><div className="color-preview" style={{ background: color, boxShadow: `0 0 35px ${color}66` }} /></div>
+                <div className="color-row"><input aria-label={text.lightColor} type="color" value={color} onChange={(e) => setColor(e.target.value)} /><div><small>{text.currentColor}</small><strong>{color.toUpperCase()}</strong></div><div className="color-values">{Object.entries(parseColor(color)).map(([key, value]) => <span key={key}>{key.toUpperCase()} {value}</span>)}</div></div>
+                <label><span>{text.brightness} <b>{brightness}%</b></span><input type="range" min="0" max="100" value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} /></label>
+                <label><span>{text.blinkInterval} <b>{blinkMs === 0 ? text.steady : `${blinkMs} ms`}</b></span><input type="range" min="0" max="2000" step="100" value={blinkMs} onChange={(e) => setBlinkMs(Number(e.target.value))} /></label>
+                <button className="primary full" disabled={!connected || busy} onClick={solidCommand}>{text.applySolid}</button>
               </article>
 
               <article className="control-card chase-card">
-                <div className="card-heading"><div><span className="section-tag">RAINBOW CHASE</span><h2>彩虹跑马灯</h2></div><div className="rainbow-icon">✦</div></div>
+                <div className="card-heading"><div><span className="section-tag">RAINBOW CHASE</span><h2>{text.rainbowChase}</h2></div><div className="rainbow-icon">✦</div></div>
                 <div className="rainbow-strip"><i/><i/><i/><i/><i/><i/><i/><i/></div>
-                <label><span>亮度 <b>{chaseBrightness}%</b></span><input type="range" min="0" max="100" value={chaseBrightness} onChange={(e) => setChaseBrightness(Number(e.target.value))} /></label>
-                <label><span>移动步长 <b>{stepMs} ms</b></span><input type="range" min="20" max="1000" step="10" value={stepMs} onChange={(e) => setStepMs(Number(e.target.value))} /></label>
-                <button className="primary full rainbow-button" disabled={!connected || busy} onClick={() => send({ cmd: 'chase', brightness: chaseBrightness, step_ms: stepMs })}>启动跑马灯</button>
+                <label><span>{text.brightness} <b>{chaseBrightness}%</b></span><input type="range" min="0" max="100" value={chaseBrightness} onChange={(e) => setChaseBrightness(Number(e.target.value))} /></label>
+                <label><span>{text.movementStep} <b>{stepMs} ms</b></span><input type="range" min="20" max="1000" step="10" value={stepMs} onChange={(e) => setStepMs(Number(e.target.value))} /></label>
+                <button className="primary full rainbow-button" disabled={!connected || busy} onClick={() => send({ cmd: 'chase', brightness: chaseBrightness, step_ms: stepMs })}>{text.startChase}</button>
               </article>
 
               <article className="control-card flow-card">
-                <div className="card-heading"><div><span className="section-tag">SYNCHRONIZED FLOW</span><h2>流光模式</h2></div><div className="flow-icon">◉</div></div>
+                <div className="card-heading"><div><span className="section-tag">SYNCHRONIZED FLOW</span><h2>{text.flowMode}</h2></div><div className="flow-icon">◉</div></div>
                 <div className="flow-strip"><i/><i/><i/><i/><i/><i/><i/><i/></div>
-                <p className="mode-description">所有灯保持相同颜色，并同步缓慢渐变全部色相，避免混光后变白。</p>
-                <label><span>亮度 <b>{flowBrightness}%</b></span><input type="range" min="0" max="100" value={flowBrightness} onChange={(e) => setFlowBrightness(Number(e.target.value))} /></label>
-                <label><span>渐变速度 <b>{flowSpeed}%</b></span><input type="range" min="1" max="100" value={flowSpeed} onChange={(e) => setFlowSpeed(Number(e.target.value))} /></label>
-                <button className="primary full flow-button" disabled={!connected || busy} onClick={() => send({ cmd: 'flow', brightness: flowBrightness, speed: flowSpeed })}>启动流光</button>
+                <p className="mode-description">{text.flowHelp}</p>
+                <label><span>{text.brightness} <b>{flowBrightness}%</b></span><input type="range" min="0" max="100" value={flowBrightness} onChange={(e) => setFlowBrightness(Number(e.target.value))} /></label>
+                <label><span>{text.gradientSpeed} <b>{flowSpeed}%</b></span><input type="range" min="1" max="100" value={flowSpeed} onChange={(e) => setFlowSpeed(Number(e.target.value))} /></label>
+                <button className="primary full flow-button" disabled={!connected || busy} onClick={() => send({ cmd: 'flow', brightness: flowBrightness, speed: flowSpeed })}>{text.startFlow}</button>
               </article>
 
               <article className="control-card quick-card">
-                <div><span className="section-tag">QUICK ACTIONS</span><h2>快捷操作</h2></div>
-                <div className="quick-actions"><button disabled={!connected || busy} onClick={() => send({ cmd: 'off' })}><span className="power">○</span><strong>关闭灯光</strong><small>{'{"cmd":"off"}'}</small></button><button disabled={!connected || busy} onClick={() => send({ cmd: 'solid', r: 0, g: 255, b: 90, brightness: 35, blink_ms: 0 })}><span>●</span><strong>测试绿灯</strong><small>固件支持的 solid 指令</small></button></div>
+                <div><span className="section-tag">QUICK ACTIONS</span><h2>{text.quickActions}</h2></div>
+                <div className="quick-actions"><button disabled={!connected || busy} onClick={() => send({ cmd: 'off' })}><span className="power">○</span><strong>{text.turnOff}</strong><small>{'{"cmd":"off"}'}</small></button><button disabled={!connected || busy} onClick={() => send({ cmd: 'solid', r: 0, g: 255, b: 90, brightness: 35, blink_ms: 0 })}><span>●</span><strong>{text.testGreen}</strong><small>{text.solidCommandHelp}</small></button></div>
               </article>
 
             </div>
             ) : (
               <div className="control-grid traffic-grid">
                 <article className={`control-card traffic-card effect-${trafficEffect}`}>
-                  <div className="card-heading"><div><span className="section-tag">TRAFFIC LIGHT</span><h2>红黄绿交通灯</h2></div><small>可同时选择多个灯</small></div>
+                  <div className="card-heading"><div><span className="section-tag">TRAFFIC LIGHT</span><h2>{text.trafficTitle}</h2></div><small>{text.multiSelect}</small></div>
                   <div className="traffic-light-picker">
-                    {(['RED', 'YELLOW', 'GREEN'] as TrafficLight[]).map((light) => <button key={light} className={`${light.toLowerCase()} ${trafficLights.includes(light) ? 'active' : ''}`} aria-pressed={trafficLights.includes(light)} onClick={() => toggleTrafficLight(light)}><i /><strong>{{ RED: '红灯', YELLOW: '黄灯', GREEN: '绿灯' }[light]}</strong><small>{light}</small></button>)}
+                    {(['RED', 'YELLOW', 'GREEN'] as TrafficLight[]).map((light) => <button key={light} className={`${light.toLowerCase()} ${trafficLights.includes(light) ? 'active' : ''}`} aria-pressed={trafficLights.includes(light)} onClick={() => toggleTrafficLight(light)}><i /><strong>{{ RED: text.redLight, YELLOW: text.yellowLight, GREEN: text.greenLight }[light]}</strong><small>{light}</small></button>)}
                   </div>
-                  <div className="traffic-effect-tabs" role="group" aria-label="交通灯效果">
-                    {([['steady', '常亮'], ['blink', '闪烁'], ['breathe', '呼吸']] as [TrafficEffect, string][]).map(([effect, label]) => <button key={effect} className={trafficEffect === effect ? 'active' : ''} aria-pressed={trafficEffect === effect} onClick={() => setTrafficEffect(effect)}>{label}</button>)}
+                  <div className="traffic-effect-tabs" role="group" aria-label={text.trafficEffects}>
+                    {([['steady', text.steady], ['blink', text.blink], ['breathe', text.breathe]] as [TrafficEffect, string][]).map(([effect, label]) => <button key={effect} className={trafficEffect === effect ? 'active' : ''} aria-pressed={trafficEffect === effect} onClick={() => setTrafficEffect(effect)}>{label}</button>)}
                   </div>
-                  {trafficEffect === 'blink' && <label><span>闪烁间隔 <b>{trafficBlinkMs} ms</b></span><input type="range" min="100" max="2000" step="100" value={trafficBlinkMs} onChange={(event) => setTrafficBlinkMs(Number(event.target.value))} /></label>}
-                  {trafficEffect === 'breathe' && <label><span>呼吸周期 <b>{(trafficBreathePeriodMs / 1000).toFixed(1)} 秒</b></span><input type="range" min="400" max="6000" step="100" value={trafficBreathePeriodMs} onChange={(event) => setTrafficBreathePeriodMs(Number(event.target.value))} /></label>}
-                  <div className="traffic-actions"><button className="ghost" disabled={!connected || busy} onClick={() => send({ output: 'TRAFFIC_LIGHT', light: [] })}>全部关闭</button><button className="primary" disabled={!connected || busy} onClick={sendTrafficLights}>应用交通灯</button></div>
+                  {trafficEffect === 'blink' && <label><span>{text.blinkInterval} <b>{trafficBlinkMs} ms</b></span><input type="range" min="100" max="2000" step="100" value={trafficBlinkMs} onChange={(event) => setTrafficBlinkMs(Number(event.target.value))} /></label>}
+                  {trafficEffect === 'breathe' && <label><span>{text.breathePeriod} <b>{(trafficBreathePeriodMs / 1000).toFixed(1)} {text.seconds}</b></span><input type="range" min="400" max="6000" step="100" value={trafficBreathePeriodMs} onChange={(event) => setTrafficBreathePeriodMs(Number(event.target.value))} /></label>}
+                  <div className="traffic-actions"><button className="ghost" disabled={!connected || busy} onClick={() => send({ output: 'TRAFFIC_LIGHT', light: [] })}>{text.turnOffAll}</button><button className="primary" disabled={!connected || busy} onClick={sendTrafficLights}>{text.applyTraffic}</button></div>
                 </article>
               </div>
             )}
 
             <article className="control-card custom-card control-raw-card">
-              <div className="card-heading"><div><span className="section-tag">RAW COMMAND</span><h2>自定义 JSON 指令</h2></div><span className={`validity ${jsonState.valid ? 'valid' : ''}`}>{jsonState.message}</span></div>
+              <div className="card-heading"><div><span className="section-tag">RAW COMMAND</span><h2>{text.customJson}</h2></div><span className={`validity ${jsonState.valid ? 'valid' : ''}`}>{jsonState.message}</span></div>
               <textarea spellCheck={false} value={customJson} onChange={(e) => setCustomJson(e.target.value)} />
-              <div className="editor-footer"><span className={jsonState.bytes > MAX_COMMAND_BYTES ? 'over' : ''}>{jsonState.bytes} / {MAX_COMMAND_BYTES} bytes</span><button className="primary" disabled={!connected || busy || !jsonState.valid} onClick={() => send(customJson)}>发送指令 <span>⌁</span></button></div>
+              <div className="editor-footer"><span className={jsonState.bytes > MAX_COMMAND_BYTES ? 'over' : ''}>{jsonState.bytes} / {MAX_COMMAND_BYTES} bytes</span><button className="primary" disabled={!connected || busy || !jsonState.valid} onClick={() => send(customJson)}>{text.sendCommand} <span>⌁</span></button></div>
             </article>
 
             <article className="history-card">
-              <div className="card-heading"><div><span className="section-tag">COMMAND LOG</span><h2>最近指令</h2></div>{logs.length > 0 && <button className="ghost" onClick={() => setLogs([])}>清空</button>}</div>
-              {logs.length === 0 ? <div className="empty-log">发送指令后，设备响应会显示在这里</div> : <div className="log-list">{logs.map((log, index) => <div className="log-row" key={`${log.time}-${index}`}><time>{log.time}</time><code>{log.command}</code><span className={log.ok ? 'log-ok' : 'log-error'}>{log.response}</span></div>)}</div>}
+              <div className="card-heading"><div><span className="section-tag">COMMAND LOG</span><h2>{text.recentCommands}</h2></div>{logs.length > 0 && <button className="ghost" onClick={() => setLogs([])}>{text.clear}</button>}</div>
+              {logs.length === 0 ? <div className="empty-log">{text.emptyLog}</div> : <div className="log-list">{logs.map((log, index) => <div className="log-row" key={`${log.time}-${index}`}><time>{log.time}</time><code>{log.command}</code><span className={log.ok ? 'log-ok' : 'log-error'}>{log.response}</span></div>)}</div>}
             </article>
           </section>
         ) : (
@@ -489,44 +526,44 @@ export default function App() {
             <div className="codex-hero">
               <div>
                 <span className="section-tag">CODEX AUTOMATION</span>
-                <h2>让任务状态变成桌面灯光</h2>
-                <p>通过 Codex 生命周期 Hooks 接收任务事件，再把对应 JSON 指令发送给已连接的 ESP 灯光设备。</p>
+                <h2>{text.codexHero}</h2>
+                <p>{text.codexHeroHelp}</p>
               </div>
               <div className={`codex-live-state state-${codexState}`}>
                 <span className="state-light" />
-                <div><small>当前状态</small><strong>{codexMapping[codexState].label}</strong><em>{lastCodexEvent}</em></div>
+                <div><small>{text.currentStatus}</small><strong>{stateText[codexState].label}</strong><em>{lastCodexEventText}</em></div>
               </div>
             </div>
 
             <div className="integration-card">
               <div className="integration-main">
                 <span className={`integration-icon ${integration?.installed ? 'ready' : ''}`}><Icon name="codex" /></span>
-                <div><strong>Codex Hooks 集成</strong><p>{integration?.installed ? 'Hooks 已配置，等待 Codex 生命周期事件' : '安装 Hooks 后才能自动检测任务开始、完成和会话关闭'}</p><code>配置：{integration?.path || '~/.codex/hooks.json'} · 日志：{integration?.logPath || '~/.codex/ble-light-desktop/hook.log'}</code></div>
+                <div><strong>{text.hooksIntegration}</strong><p>{integration?.installed ? text.hooksReady : text.hooksNeeded}</p><code>{text.config}: {integration?.path || '~/.codex/hooks.json'} · {text.log}: {integration?.logPath || '~/.codex/ble-light-desktop/hook.log'}</code></div>
               </div>
               <div className="integration-actions">
-                <label className="switch-label"><span>自动发送灯光</span><input type="checkbox" checked={automationEnabled} onChange={(event) => setAutomationEnabled(event.target.checked)} /><i /></label>
-                <button className={integration?.installed ? 'ghost' : 'primary'} disabled={busy || !integration} onClick={toggleCodexIntegration}>{integration?.installed ? '卸载集成' : '安装集成'}</button>
+                <label className="switch-label"><span>{text.autoSend}</span><input type="checkbox" checked={automationEnabled} onChange={(event) => setAutomationEnabled(event.target.checked)} /><i /></label>
+                <button className={integration?.installed ? 'ghost' : 'primary'} disabled={busy || !integration} onClick={toggleCodexIntegration}>{integration?.installed ? text.uninstall : text.install}</button>
               </div>
             </div>
 
-            {!connected && <div className="offline-banner"><span>Hooks 可以继续记录状态，但发送灯光前需要连接 ESP 设备</span><button onClick={() => setPage('devices')}>连接设备 →</button></div>}
+            {!connected && <div className="offline-banner"><span>{text.hooksOffline}</span><button onClick={() => setPage('devices')}>{text.connectDevice} →</button></div>}
 
-            <div className="mapping-heading"><div><span className="section-tag">STATUS MAPPING</span><h2>状态灯光映射</h2></div><div className="mapping-presets"><span>快速设置</span><button className="ghost" onClick={() => setCodexMapping(DEFAULT_CODEX_MAPPING)}>恢复 8 位 RGB 默认</button><button className="ghost" onClick={() => setCodexMapping(TRAFFIC_CODEX_MAPPING)}>恢复 Traffic light 默认</button><button className="ghost" onClick={() => setCodexMapping(ALL_CODEX_MAPPING)}>合并默认</button></div></div>
+            <div className="mapping-heading"><div><span className="section-tag">STATUS MAPPING</span><h2>{text.statusMapping}</h2></div><div className="mapping-presets"><span>{text.presets}</span><button className="ghost" onClick={() => setCodexMapping(DEFAULT_CODEX_MAPPING)}>{text.resetRgb}</button><button className="ghost" onClick={() => setCodexMapping(TRAFFIC_CODEX_MAPPING)}>{text.resetTraffic}</button><button className="ghost" onClick={() => setCodexMapping(ALL_CODEX_MAPPING)}>{text.resetAll}</button></div></div>
             <div className="mapping-grid">
               {CODEX_STATES.map((state) => {
                 const mapping = codexMapping[state]
                 const valid = commandIsValid(mapping.command)
                 return <article className={`mapping-card mapping-${state}`} key={state}>
-                  <div className="mapping-title"><span className="mapping-light" /><div><strong>{mapping.label}</strong><small>{mapping.description}</small></div><code>{state.toUpperCase()}</code></div>
-                  <textarea aria-label={`${mapping.label}指令`} spellCheck={false} value={mapping.command} onChange={(event) => updateCodexCommand(state, event.target.value)} />
-                  <div className="mapping-footer"><span className={valid ? 'valid-command' : 'invalid-command'}>{valid ? `${encoder.encode(mapping.command).byteLength} bytes · 有效` : 'JSON 或指令无效'}</span><button className="ghost" disabled={!connected || busy || !valid} onClick={() => send(mapping.command)}>测试</button></div>
+                  <div className="mapping-title"><span className="mapping-light" /><div><strong>{stateText[state].label}</strong><small>{stateText[state].description}</small></div><code>{state.toUpperCase()}</code></div>
+                  <textarea aria-label={`${stateText[state].label} ${text.command}`} spellCheck={false} value={mapping.command} onChange={(event) => updateCodexCommand(state, event.target.value)} />
+                  <div className="mapping-footer"><span className={valid ? 'valid-command' : 'invalid-command'}>{valid ? `${encoder.encode(mapping.command).byteLength} bytes · ${text.valid}` : text.invalidCommand}</span><button className="ghost" disabled={!connected || busy || !valid} onClick={() => send(mapping.command)}>{text.test}</button></div>
                 </article>
               })}
             </div>
 
             <article className="detection-card">
-              <div><span className="section-tag">EVENT DETECTION</span><h2>状态判断规则</h2><p>状态由 Codex 生命周期事件决定：任务提交后进入进行中；工具执行期间为等待中；PermissionRequest 为待确认；工具失败为警告；明确失败且无法继续时为已阻塞；正常完成短暂提示后自动回到空闲。</p></div>
-              <div className="detection-note"><strong>关闭状态说明</strong><span>正常退出、归档或结束会话会触发熄灯；Codex 被强制终止时无法保证收到事件。</span></div>
+              <div><span className="section-tag">EVENT DETECTION</span><h2>{text.detectionRules}</h2><p>{text.detectionHelp}</p></div>
+              <div className="detection-note"><strong>{text.shutdownNote}</strong><span>{text.shutdownHelp}</span></div>
             </article>
           </section>
         )}

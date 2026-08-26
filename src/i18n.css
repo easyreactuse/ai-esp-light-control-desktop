@@ -1,0 +1,38 @@
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.language-select {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #737f94;
+  font-size: 10px;
+}
+
+.language-select select {
+  color: #b6c0d0;
+  background: #0d1320;
+  border: 1px solid #20293b;
+  border-radius: 8px;
+  padding: 7px 26px 7px 9px;
+  outline: none;
+  cursor: pointer;
+}
+
+.language-select select:focus {
+  border-color: #8b522e;
+}
+
+@media (max-width: 760px) {
+  .header-actions {
+    align-items: flex-end;
+    flex-direction: column-reverse;
+  }
+
+  .language-select > span {
+    display: none;
+  }
+}
