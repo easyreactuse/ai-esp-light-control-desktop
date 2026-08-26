@@ -1,0 +1,93 @@
+name: Package desktop apps
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test and build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build renderer
+        run: npm run build
+
+  package:
+    name: Package ${{ matrix.label }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: mac
+            label: macOS
+            artifact: macos
+            paths: |
+              release/*.dmg
+              release/*.zip
+          - os: windows-latest
+            target: win
+            label: Windows
+            artifact: windows
+            paths: |
+              release/*.exe
+          - os: ubuntu-latest
+            target: linux
+            label: Linux
+            artifact: linux
+            paths: |
+              release/*.AppImage
+              release/*.deb
+
+    runs-on: ${{ matrix.os }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Package application
+        run: npm run dist:${{ matrix.target }}
+
+      - name: Upload ${{ matrix.label }} packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: ai-esp-light-control-${{ matrix.artifact }}-${{ github.run_number }}
+          path: ${{ matrix.paths }}
+          if-no-files-found: error
+          retention-days: 14

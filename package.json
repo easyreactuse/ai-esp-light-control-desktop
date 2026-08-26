@@ -1,6 +1,7 @@
 {
   "name": "ai-esp-light-control-desktop",
   "version": "0.1.0",
+  "author": "easyreactuse",
   "private": true,
   "type": "module",
   "description": "AI ESP LIGHT CONTROL desktop app with Codex status integration",
@@ -11,7 +12,10 @@
     "test": "node --test electron/*.test.cjs",
     "desktop": "npm run build && cross-env ELECTRON_RUN_AS_NODE= electron .",
     "hooks:install": "cross-env ELECTRON_RUN_AS_NODE= electron . --install-hooks",
-    "dist": "npm run build && electron-builder"
+    "dist": "npm run build && electron-builder",
+    "dist:mac": "npm run build && electron-builder --mac --publish never",
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --publish never"
   },
   "dependencies": {
     "@stoprocent/noble": "^2.7.1",
