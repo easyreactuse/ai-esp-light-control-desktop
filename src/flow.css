@@ -45,3 +45,116 @@
 @keyframes flow-button {
   50% { filter: hue-rotate(90deg); }
 }
+
+.output-tabs {
+  display: inline-flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 4px;
+  border: 1px solid #222c40;
+  border-radius: 11px;
+  background: #0b111d;
+}
+
+.output-tabs button {
+  min-width: 132px;
+  padding: 9px 16px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #78849a;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.output-tabs button:hover { color: #d8deea; }
+.output-tabs button.active { background: #1a2334; color: #fff; box-shadow: inset 0 0 0 1px #344159; }
+.control-raw-card { margin-top: 16px; }
+.traffic-grid { grid-template-columns: 1fr; }
+.traffic-card { grid-column: 1 / -1; }
+.traffic-card .card-heading > small { color: #748096; font-size: 10px; }
+
+.traffic-light-picker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 22px;
+}
+
+.traffic-light-picker button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 19px 10px 15px;
+  border: 1px solid #263047;
+  border-radius: 12px;
+  background: #0b111d;
+  color: #7b8699;
+  cursor: pointer;
+}
+
+.traffic-light-picker button:hover { border-color: #46536c; }
+.traffic-light-picker i { width: 42px; height: 42px; margin-bottom: 4px; border-radius: 50%; background: #283043; box-shadow: inset 0 0 0 5px #111827; }
+.traffic-light-picker strong { font-size: 12px; }
+.traffic-light-picker small { font-size: 8px; letter-spacing: 1px; }
+.traffic-light-picker .red.active { color: #ff8581; border-color: #6d3438; background: #251317; }
+.traffic-light-picker .red.active i { background: #ff4949; box-shadow: inset 0 0 0 5px #7b2227, 0 0 24px #ff494977; }
+.traffic-light-picker .yellow.active { color: #ffd875; border-color: #68582c; background: #221e12; }
+.traffic-light-picker .yellow.active i { background: #ffc83d; box-shadow: inset 0 0 0 5px #78601b, 0 0 24px #ffc83d77; }
+.traffic-light-picker .green.active { color: #79e2a3; border-color: #2d6645; background: #112219; }
+.traffic-light-picker .green.active i { background: #49d783; box-shadow: inset 0 0 0 5px #206b40, 0 0 24px #49d78377; }
+.effect-blink .traffic-light-picker button.active i { animation: traffic-preview-blink 1s steps(1) infinite; }
+.effect-breathe .traffic-light-picker button.active i { animation: traffic-preview-breathe 1.8s ease-in-out infinite; }
+
+.traffic-effect-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  margin-bottom: 18px;
+  padding: 4px;
+  border: 1px solid #222c40;
+  border-radius: 10px;
+  background: #0b111d;
+}
+
+.traffic-effect-tabs button {
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #78849a;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.traffic-effect-tabs button:hover { color: #d8deea; }
+.traffic-effect-tabs button.active { color: #fff; background: #1a2334; box-shadow: inset 0 0 0 1px #344159; }
+.traffic-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.traffic-actions button { min-width: 140px; }
+
+@keyframes traffic-preview-blink { 50% { opacity: .15; } }
+@keyframes traffic-preview-breathe { 50% { opacity: .12; transform: scale(.92); } }
+
+@media (max-width: 760px) {
+  .output-tabs { display: flex; }
+  .output-tabs button { min-width: 0; flex: 1; }
+  .traffic-light-picker { grid-template-columns: 1fr; }
+  .traffic-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .traffic-actions button { min-width: 0; }
+}
+
+/* Keep command feedback out of the document flow to prevent page jumps. */
+.notice {
+  position: fixed;
+  z-index: 100;
+  top: 20px;
+  right: 24px;
+  width: max-content;
+  max-width: calc(100vw - 48px);
+  margin: 0;
+  background: #121a2af2;
+  box-shadow: 0 12px 34px #0008;
+  backdrop-filter: blur(12px);
+}

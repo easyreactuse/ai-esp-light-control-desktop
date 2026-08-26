@@ -19,17 +19,44 @@ function handleSystemResume() {
 }
 
 const HOOK_MARKER = 'codex-light-hook'
-const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V9'
-const HOOK_STATE_VERSION = 7
-const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Stop', 'SubagentStop', 'SessionEnd']
-const IDLE_AFTER_MS = 5 * 60 * 1000
+const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V10'
+const HOOK_STATE_VERSION = 8
+const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Stop', 'SubagentStop', 'SessionEnd']
+const COMPLETE_DISPLAY_MS = 2000
+const RUNNING_IDLE_AFTER_MS = 5 * 60 * 1000
 const DEFAULT_CODEX_COMMANDS = {
-  running: '{"cmd":"flow","brightness":25,"speed":25}',
-  complete: '{"cmd":"solid","r":0,"g":255,"b":90,"brightness":35,"blink_ms":0}',
-  idle: '{"cmd":"solid","r":255,"g":255,"b":255,"brightness":50,"blink_ms":0}',
-  error: '{"cmd":"solid","r":255,"g":20,"b":20,"brightness":40,"blink_ms":350}',
+  running: '{"cmd":"flow","brightness":60,"speed":100}',
+  complete: '{"cmd":"solid","r":0,"g":255,"b":90,"brightness":40,"blink_ms":250}',
+  idle: '{"cmd":"off"}',
+  waiting: '{"cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":0}',
+  confirmation: '{"cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":900}',
+  warning: '{"cmd":"solid","r":255,"g":150,"b":0,"brightness":40,"blink_ms":250}',
+  blocked: '{"cmd":"solid","r":255,"g":20,"b":20,"brightness":40,"blink_ms":0}',
   off: '{"cmd":"off"}',
 }
+const TRAFFIC_RUNNING_BREATHE_COMMAND = '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"effect":"breathe","period_ms":1800}'
+const ALL_RUNNING_BREATHE_COMMAND = '[{"output":"8_BIT_RGB","cmd":"flow","brightness":60,"speed":100},{"output":"TRAFFIC_LIGHT","light":["GREEN"],"effect":"breathe","period_ms":1800}]'
+const TRAFFIC_CONFIRMATION_BREATHE_COMMAND = '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"effect":"breathe","period_ms":1800}'
+const ALL_CONFIRMATION_BREATHE_COMMAND = '[{"output":"8_BIT_RGB","cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":900},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"effect":"breathe","period_ms":1800}]'
+const LEGACY_DEFAULT_COMMANDS = new Map([
+  ['{"cmd":"flow","brightness":25,"speed":25}', DEFAULT_CODEX_COMMANDS.running],
+  ['{"cmd":"solid","r":0,"g":255,"b":90,"brightness":35,"blink_ms":0}', DEFAULT_CODEX_COMMANDS.complete],
+  ['{"cmd":"solid","r":0,"g":255,"b":90,"brightness":40,"blink_ms":0}', DEFAULT_CODEX_COMMANDS.complete],
+  ['{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":500}', TRAFFIC_RUNNING_BREATHE_COMMAND],
+  ['{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":900}', TRAFFIC_RUNNING_BREATHE_COMMAND],
+  ['[{"output":"8_BIT_RGB","cmd":"flow","brightness":25,"speed":25},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":500}]', ALL_RUNNING_BREATHE_COMMAND],
+  ['[{"output":"8_BIT_RGB","cmd":"flow","brightness":60,"speed":100},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":500}]', ALL_RUNNING_BREATHE_COMMAND],
+  ['[{"output":"8_BIT_RGB","cmd":"flow","brightness":60,"speed":100},{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":900}]', ALL_RUNNING_BREATHE_COMMAND],
+  ['[{"output":"8_BIT_RGB","cmd":"solid","r":0,"g":255,"b":90,"brightness":35,"blink_ms":0},{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":0}]', '[{"output":"8_BIT_RGB","cmd":"solid","r":0,"g":255,"b":90,"brightness":40,"blink_ms":0},{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":0}]'],
+])
+const LEGACY_IDLE_COMMANDS = new Map([
+  ['{"cmd":"solid","r":255,"g":255,"b":255,"brightness":50,"blink_ms":0}', '{"cmd":"off"}'],
+  ['{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":0}', '{"output":"TRAFFIC_LIGHT","light":[]}'],
+])
+const LEGACY_CONFIRMATION_COMMANDS = new Map([
+  ['{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":900}', TRAFFIC_CONFIRMATION_BREATHE_COMMAND],
+  ['[{"output":"8_BIT_RGB","cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":900},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":900}]', ALL_CONFIRMATION_BREATHE_COMMAND],
+])
 
 function defaultCodexSettings() {
   return { enabled: true, commands: { ...DEFAULT_CODEX_COMMANDS } }
@@ -46,6 +73,17 @@ async function loadCodexSettings() {
     codexSettings = {
       enabled: saved.enabled !== false,
       commands: { ...DEFAULT_CODEX_COMMANDS, ...(saved.commands || {}) },
+    }
+    for (const kind of ['running', 'complete']) {
+      if (LEGACY_DEFAULT_COMMANDS.has(codexSettings.commands[kind])) {
+        codexSettings.commands[kind] = LEGACY_DEFAULT_COMMANDS.get(codexSettings.commands[kind])
+      }
+    }
+    if (LEGACY_IDLE_COMMANDS.has(codexSettings.commands.idle)) {
+      codexSettings.commands.idle = LEGACY_IDLE_COMMANDS.get(codexSettings.commands.idle)
+    }
+    if (LEGACY_CONFIRMATION_COMMANDS.has(codexSettings.commands.confirmation)) {
+      codexSettings.commands.confirmation = LEGACY_CONFIRMATION_COMMANDS.get(codexSettings.commands.confirmation)
     }
     if (typeof saved.lastCommand === 'string') lastCommand = saved.lastCommand
     if (saved.lastCommandOwner?.owner === 'manual' || saved.lastCommandOwner?.owner === 'codex') {
@@ -131,6 +169,17 @@ async function saveNativeBleDevice(device) {
   await fs.writeFile(nativeBleDevicePath(), `${JSON.stringify(device)}\n`, 'utf8')
 }
 
+async function loadNativeBleDevice() {
+  try {
+    const device = JSON.parse(await fs.readFile(nativeBleDevicePath(), 'utf8'))
+    if (typeof device?.id !== 'string' || !device.id) return null
+    return { id: device.id, name: typeof device.name === 'string' ? device.name : 'ESP RGB Light' }
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null
+    return null
+  }
+}
+
 async function clearNativeBleDevice() {
   await fs.unlink(nativeBleDevicePath()).catch((error) => {
     if (error?.code !== 'ENOENT') throw error
@@ -180,7 +229,7 @@ async function setHooksInstalled(installed) {
     await fs.copyFile(path.join(__dirname, 'codex-hook.cjs'), installedHookPath())
     for (const event of HOOK_EVENTS) {
       const group = {
-        ...(event === 'PreToolUse' || event === 'PostToolUse' || event === 'PermissionRequest' || event === 'SubagentStop' ? { matcher: '.*' } : {}),
+        ...(event === 'PreToolUse' || event === 'PostToolUse' || event === 'PostToolUseFailure' || event === 'PermissionRequest' || event === 'SubagentStop' ? { matcher: '.*' } : {}),
         hooks: [{ type: 'command', command: hookCommand(event), timeout: 5, statusMessage: `ESP Light: ${event}` }],
       }
       config.hooks[event] = [...(config.hooks[event] || []), group]
@@ -207,13 +256,15 @@ async function readLastHookState() {
     const snapshot = JSON.parse(await fs.readFile(hookStatePath(), 'utf8'))
     if (snapshot.schema_version !== HOOK_STATE_VERSION) return null
     const updatedAt = Number(snapshot.updated_at) || Date.now()
-    const idle = (snapshot.aggregate_state === 'complete' || snapshot.aggregate_state === 'running')
-      && Date.now() - updatedAt >= IDLE_AFTER_MS
+    const age = Date.now() - updatedAt
+    const idle = (snapshot.aggregate_state === 'complete' && age >= COMPLETE_DISPLAY_MS)
+      || (snapshot.aggregate_state === 'running' && age >= RUNNING_IDLE_AFTER_MS)
+    const idleAt = updatedAt + (snapshot.aggregate_state === 'complete' ? COMPLETE_DISPLAY_MS : RUNNING_IDLE_AFTER_MS)
     return {
       kind: idle ? 'idle' : (snapshot.aggregate_state || 'off'),
       payload: snapshot.last_payload || {},
       eventName: idle ? 'IdleTimeout' : (snapshot.last_event || ''),
-      receivedAt: new Date(idle ? updatedAt + IDLE_AFTER_MS : updatedAt).toISOString(),
+      receivedAt: new Date(idle ? idleAt : updatedAt).toISOString(),
     }
   } catch { return null }
 }
@@ -354,6 +405,7 @@ app.whenReady().then(async () => {
     if (!icon.isEmpty()) app.dock.setIcon(icon)
   }
   await loadCodexSettings()
+  const savedDevice = await loadNativeBleDevice()
   ble = new NativeBleController({
     sendDevices: (devices) => mainWindow?.webContents.send('bluetooth:devices', devices),
     sendConnection: (connected, device) => {
@@ -362,10 +414,12 @@ app.whenReady().then(async () => {
     },
     persistDevice: saveNativeBleDevice,
     clearSavedDevice: clearNativeBleDevice,
+    savedDevice,
   })
   powerMonitor.on('resume', handleSystemResume)
   createWindow()
-  hookPollTimer = setInterval(pollHookState, 500)
+  if (savedDevice) void ble.reconnect(savedDevice.id).catch(() => {})
+  hookPollTimer = setInterval(pollHookState, 100)
   pollHookState()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

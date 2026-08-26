@@ -12,7 +12,11 @@ interface DesktopBluetoothApi {
   cancelSelection(): Promise<void>
   send(command: string): Promise<string>
   forget(): Promise<void>
-  getState(): Promise<{ connected: boolean; device: { id: string; name: string } | null }>
+  getState(): Promise<{
+    connected: boolean
+    device: { id: string; name: string } | null
+    savedDevice: { id: string; name: string } | null
+  }>
   onDevices(listener: (devices: BluetoothDeviceInfo[]) => void): () => void
   onConnection(listener: (state: { connected: boolean; device: { id: string; name: string } | null }) => void): () => void
 }
@@ -20,7 +24,7 @@ interface DesktopBluetoothApi {
 interface Window { desktopBluetooth: DesktopBluetoothApi }
 
 type CodexHookStatus = {
-  kind: 'running' | 'complete' | 'idle' | 'error' | 'off'
+  kind: 'idle' | 'running' | 'complete' | 'waiting' | 'confirmation' | 'warning' | 'blocked' | 'off'
   payload: Record<string, unknown>
   eventName?: string
   receivedAt: string

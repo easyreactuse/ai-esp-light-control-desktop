@@ -6,8 +6,8 @@ const dataDir = process.env.CODEX_BLE_LIGHT_DATA_DIR || path.join(os.homedir(), 
 const statePath = path.join(dataDir, 'state.json')
 const logPath = path.join(dataDir, 'hook.log')
 const fallbackEvent = process.argv[2] || ''
-const stateVersion = 7
-const completedTaskExpiryMs = 5 * 60 * 1000
+const stateVersion = 8
+const completedTaskExpiryMs = 2000
 const runningTaskExpiryMs = 5 * 60 * 1000
 
 function readStdin() {
@@ -25,13 +25,28 @@ function readState() {
   catch { return { aggregate_state: 'off', updated_at: 0, tasks: {} } }
 }
 
+function hasFailureSignal(payload) {
+  const records = [payload, payload?.tool_response, payload?.result, payload?.response]
+  const failureStatuses = new Set(['error', 'failed', 'failure', 'blocked', 'denied'])
+  return records.some((value) => {
+    if (!value || typeof value !== 'object') return false
+    const status = String(value.status || value.outcome || value.reason || '').toLowerCase()
+    return value.ok === false || value.success === false || value.is_error === true
+      || Boolean(value.error) || failureStatuses.has(status)
+  })
+}
+
 function eventState(eventName, payload) {
-  if (eventName === 'UserPromptSubmit' || eventName === 'PreToolUse' || eventName === 'PostToolUse') return 'running'
+  if (eventName === 'UserPromptSubmit') return 'running'
+  if (eventName === 'PreToolUse') return 'waiting'
+  if (eventName === 'PostToolUseFailure') return 'warning'
+  if (eventName === 'PostToolUse') return hasFailureSignal(payload) ? 'warning' : 'running'
   // Opening Codex creates a session, but does not mean it has started a task.
   // `compact` is different: Codex emits it while continuing an active turn.
   if (eventName === 'SessionStart') return payload.source === 'compact' ? 'running' : 'idle'
-  if (eventName === 'PermissionRequest') return 'error'
-  if (eventName === 'Stop' || eventName === 'SubagentStop') return 'complete'
+  if (eventName === 'PermissionRequest') return 'confirmation'
+  if (eventName === 'Stop' || eventName === 'SubagentStop') return hasFailureSignal(payload) ? 'blocked' : 'complete'
+  if (eventName === 'SessionEnd' && hasFailureSignal(payload)) return 'blocked'
   return 'off'
 }
 
@@ -41,7 +56,10 @@ function taskId(payload) {
 
 function aggregate(tasks) {
   const values = Object.values(tasks)
-  if (values.some((task) => task.state === 'error')) return 'error'
+  if (values.some((task) => task.state === 'blocked')) return 'blocked'
+  if (values.some((task) => task.state === 'confirmation')) return 'confirmation'
+  if (values.some((task) => task.state === 'warning')) return 'warning'
+  if (values.some((task) => task.state === 'waiting')) return 'waiting'
   if (values.some((task) => task.state === 'running')) return 'running'
   if (values.some((task) => task.state === 'complete')) return 'complete'
   if (values.some((task) => task.state === 'idle')) return 'idle'

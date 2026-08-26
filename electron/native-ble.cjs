@@ -3,9 +3,15 @@ const nobleLibrary = require('@stoprocent/noble')
 const SERVICE_UUID = '7b9a00016d4f4f4b9f2a1c5e7a3d1000'
 const CHARACTERISTIC_UUID = '7b9a00026d4f4f4b9f2a1c5e7a3d1000'
 const AUTO_CONNECT_TIMEOUT_MS = 12_000
+const AUTO_RECONNECT_RETRY_MS = 3_000
 const QUIT_STEP_TIMEOUT_MS = 800
 const RESUME_DISCONNECT_TIMEOUT_MS = 1_500
-const OFF_COMMAND = Buffer.from('{"cmd":"off"}', 'utf8')
+const COMMAND_NOTIFICATION_TIMEOUT_MS = 650
+const COMMAND_IO_TIMEOUT_MS = 2_500
+const ALL_OFF_COMMAND = Buffer.from(
+  '[{"output":"8_BIT_RGB","cmd":"off"},{"output":"TRAFFIC_LIGHT","light":[]}]',
+  'utf8',
+)
 
 function asError(error, fallback) {
   return error instanceof Error ? error : new Error(error ? String(error) : fallback)
@@ -21,8 +27,15 @@ function settleWithin(promise, timeoutMs) {
   })
 }
 
+function rejectWithin(promise, timeoutMs, message) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs)
+    Promise.resolve(promise).then(resolve, reject).finally(() => clearTimeout(timer))
+  })
+}
+
 class NativeBleController {
-  constructor({ sendDevices, sendConnection, persistDevice, clearSavedDevice }) {
+  constructor({ sendDevices, sendConnection, persistDevice, clearSavedDevice, savedDevice = null, noble = null }) {
     this.sendDevices = sendDevices
     this.sendConnection = sendConnection
     this.persistDevice = persistDevice
@@ -31,9 +44,11 @@ class NativeBleController {
     this.peripheral = null
     this.characteristic = null
     this.connectedInfo = null
-    this.desiredDeviceId = null
+    this.savedDevice = savedDevice?.id ? savedDevice : null
+    this.desiredDeviceId = this.savedDevice?.id || null
     this.selection = null
     this.autoWaiter = null
+    this.reconnectTimer = null
     this.scanning = false
     this.connectingId = null
     this.responseWaiter = null
@@ -43,11 +58,12 @@ class NativeBleController {
     // disconnect. Keep this separate from connectedInfo so reconnect() knows
     // when it must not reuse CoreBluetooth's previous central manager.
     this.adapterNeedsRecovery = false
-    this.noble = nobleLibrary.withBindings()
+    this.noble = noble || nobleLibrary.withBindings()
 
     this.onNobleStateChange = (state) => {
       if (state !== 'poweredOn') return
       if (this.selection || this.autoWaiter) this.startScanning().catch(() => {})
+      else if (this.desiredDeviceId && !this.connectedInfo) this.scheduleReconnect(0)
     }
     this.onNobleDiscover = (peripheral) => this.handleDiscover(peripheral)
     this.onNobleScanStop = () => { this.scanning = false }
@@ -86,16 +102,33 @@ class NativeBleController {
   }
 
   state() {
-    return { connected: Boolean(this.connectedInfo), device: this.connectedInfo }
+    return {
+      connected: Boolean(this.connectedInfo),
+      device: this.connectedInfo,
+      savedDevice: this.savedDevice,
+    }
+  }
+
+  cancelResponseWaiter(error = new Error('设备连接已断开')) {
+    const waiter = this.responseWaiter
+    this.responseWaiter = null
+    waiter?.reject(error)
   }
 
   async beginSelection(preferredId = null) {
     if (this.selection) throw new Error('正在扫描设备，请先完成或取消当前选择')
+    this.clearReconnectTimer()
+    if (this.autoWaiter) {
+      clearTimeout(this.autoWaiter.timeout)
+      this.autoWaiter.resolve(null)
+      this.autoWaiter = null
+    }
     this.devices.clear()
     this.sendDevices([])
+    const previousDesiredDeviceId = this.desiredDeviceId
     this.desiredDeviceId = preferredId || null
     return new Promise((resolve, reject) => {
-      this.selection = { resolve, reject }
+      this.selection = { resolve, reject, previousDesiredDeviceId }
       this.startScanning().catch((error) => this.finishSelection(asError(error, '无法开始扫描')))
     })
   }
@@ -115,14 +148,16 @@ class NativeBleController {
   }
 
   cancelSelection({ silent = false } = {}) {
+    if (!this.selection) return
     if (silent) {
+      const previousDesiredDeviceId = this.selection?.previousDesiredDeviceId
       this.selection = null
-      this.desiredDeviceId = null
+      this.desiredDeviceId = previousDesiredDeviceId || this.savedDevice?.id || null
       this.stopScanning()
+      this.scheduleReconnect()
       return
     }
     this.finishSelection(new Error('已取消选择设备'))
-    this.desiredDeviceId = null
     this.stopScanning()
   }
 
@@ -130,12 +165,35 @@ class NativeBleController {
     const selection = this.selection
     this.selection = null
     if (!selection) return
-    if (error) selection.reject(error)
+    if (error) {
+      this.desiredDeviceId = selection.previousDesiredDeviceId || this.savedDevice?.id || null
+      selection.reject(error)
+      this.scheduleReconnect()
+    }
     else selection.resolve(info)
+  }
+
+  clearReconnectTimer() {
+    if (!this.reconnectTimer) return
+    clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = null
+  }
+
+  scheduleReconnect(delay = AUTO_RECONNECT_RETRY_MS) {
+    if (this.shuttingDown || this.selection || this.connectedInfo || !this.desiredDeviceId || this.reconnectTimer) return
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null
+      if (this.connectingId || this.autoWaiter) {
+        this.scheduleReconnect()
+        return
+      }
+      this.reconnect(this.desiredDeviceId).catch(() => this.scheduleReconnect())
+    }, delay)
   }
 
   async reconnect(id) {
     if (!id) return null
+    this.clearReconnectTimer()
     this.desiredDeviceId = id
     // Do this before looking at connectedInfo: after a sleep, CoreBluetooth
     // can report a stale peripheral as connected although its GATT session is
@@ -151,11 +209,13 @@ class NativeBleController {
         if (this.autoWaiter?.resolve === resolve) this.autoWaiter = null
         this.stopScanning()
         resolve(null)
+        this.scheduleReconnect()
       }, AUTO_CONNECT_TIMEOUT_MS)
       this.autoWaiter = { resolve, timeout }
       this.startScanning().catch((error) => {
         if (this.autoWaiter?.resolve === resolve) this.autoWaiter = null
         clearTimeout(timeout)
+        this.scheduleReconnect()
         reject(asError(error, '无法开始自动连接'))
       })
     })
@@ -185,7 +245,14 @@ class NativeBleController {
     this.devices.set(peripheral.id, peripheral)
     this.sendDevices([...this.devices.values()].map((device) => this.infoFor(device)))
     if (this.desiredDeviceId === peripheral.id && this.connectingId !== peripheral.id && !this.connectedInfo) {
-      this.connect(peripheral).catch(() => {})
+      this.connect(peripheral).then((info) => {
+        // beginSelection(preferredId) auto-connects as soon as the saved device
+        // is discovered. Complete that renderer request too; otherwise React's
+        // busy state remains true even though the connection event says online.
+        if (this.selection) this.finishSelection(null, info)
+      }).catch((error) => {
+        if (this.selection) this.finishSelection(asError(error, '连接失败'))
+      })
     }
   }
 
@@ -207,9 +274,10 @@ class NativeBleController {
       if (!characteristic) throw new Error('未找到 ESP Light 控制特征')
 
       characteristic.on('data', (data) => {
-        const resolve = this.responseWaiter
+        if (this.characteristic !== characteristic) return
+        const waiter = this.responseWaiter
         this.responseWaiter = null
-        if (resolve) resolve(data.toString('utf8'))
+        waiter?.resolve(data.toString('utf8'))
       })
       await characteristic.subscribeAsync()
       peripheral.once('disconnect', () => this.handleDisconnect(peripheral))
@@ -217,6 +285,8 @@ class NativeBleController {
       this.peripheral = peripheral
       this.characteristic = characteristic
       this.connectedInfo = this.infoFor(peripheral)
+      this.savedDevice = this.connectedInfo
+      this.clearReconnectTimer()
       await this.persistDevice?.(this.connectedInfo)
       this.sendConnection(true, this.connectedInfo)
       this.resolveAutoWaiter(this.connectedInfo)
@@ -245,7 +315,7 @@ class NativeBleController {
     this.peripheral = null
     this.characteristic = null
     this.connectedInfo = null
-    this.responseWaiter = null
+    this.cancelResponseWaiter()
     this.connectingId = null
     this.devices.clear()
     this.desiredDeviceId = desiredDeviceId
@@ -269,13 +339,13 @@ class NativeBleController {
     this.peripheral = null
     this.characteristic = null
     this.connectedInfo = null
-    this.responseWaiter = null
+    this.cancelResponseWaiter()
     // In particular after a long sleep, this event can be delivered while the
     // OS still retains the physical connection. Scanning on the old manager
     // then produces no discoveries. Recreate it before our automatic retry.
     this.adapterNeedsRecovery = true
     this.sendConnection(false, null)
-    if (!this.shuttingDown && this.desiredDeviceId === peripheral.id) this.reconnect(peripheral.id).catch(() => {})
+    if (!this.shuttingDown && this.desiredDeviceId === peripheral.id) this.scheduleReconnect(0)
   }
 
   resolveAutoWaiter(info) {
@@ -283,6 +353,7 @@ class NativeBleController {
     clearTimeout(this.autoWaiter.timeout)
     this.autoWaiter.resolve(info)
     this.autoWaiter = null
+    this.clearReconnectTimer()
   }
 
   async send(command) {
@@ -290,17 +361,40 @@ class NativeBleController {
     const payload = Buffer.from(command, 'utf8')
     if (payload.length === 0 || payload.length > 255) throw new Error(`指令必须为 1–255 字节，当前 ${payload.length} 字节`)
 
-    const notification = new Promise((resolve) => { this.responseWaiter = resolve })
-    await this.characteristic.writeAsync(payload, false)
-    const pushed = await Promise.race([notification, new Promise((resolve) => setTimeout(() => resolve(null), 650))])
-    if (pushed !== null) return pushed
+    const characteristic = this.characteristic
+    let waiter
+    const notification = new Promise((resolve, reject) => {
+      waiter = { resolve, reject }
+      this.responseWaiter = waiter
+    })
+    // A disconnect can reject this while writeAsync is still settling. Attach
+    // a handler immediately so Node does not treat that expected rejection as
+    // unhandled before the notification race below starts.
+    notification.catch(() => {})
 
-    this.responseWaiter = null
-    return (await this.characteristic.readAsync()).toString('utf8')
+    try {
+      await rejectWithin(characteristic.writeAsync(payload, false), COMMAND_IO_TIMEOUT_MS, '发送指令超时，请重试')
+      if (this.characteristic !== characteristic || !this.connectedInfo) throw new Error('设备连接已断开')
+
+      const pushed = await Promise.race([
+        notification,
+        new Promise((resolve) => setTimeout(() => resolve(null), COMMAND_NOTIFICATION_TIMEOUT_MS)),
+      ])
+      if (pushed !== null) return pushed
+
+      if (this.responseWaiter === waiter) this.responseWaiter = null
+      if (this.characteristic !== characteristic || !this.connectedInfo) throw new Error('设备连接已断开')
+      const response = await rejectWithin(characteristic.readAsync(), COMMAND_IO_TIMEOUT_MS, '读取设备响应超时，请重试')
+      return response.toString('utf8')
+    } finally {
+      if (this.responseWaiter === waiter) this.responseWaiter = null
+    }
   }
 
   async forget() {
     this.desiredDeviceId = null
+    this.savedDevice = null
+    this.clearReconnectTimer()
     if (this.autoWaiter) {
       clearTimeout(this.autoWaiter.timeout)
       this.autoWaiter.resolve(null)
@@ -311,7 +405,7 @@ class NativeBleController {
     this.peripheral = null
     this.characteristic = null
     this.connectedInfo = null
-    this.responseWaiter = null
+    this.cancelResponseWaiter()
     await this.clearSavedDevice?.()
     if (peripheral?.state === 'connected') await peripheral.disconnectAsync().catch(() => {})
     this.sendConnection(false, null)
@@ -321,20 +415,21 @@ class NativeBleController {
     this.shuttingDown = true
     this.connectionGeneration += 1
     this.desiredDeviceId = null
+    this.clearReconnectTimer()
     if (this.autoWaiter) {
       clearTimeout(this.autoWaiter.timeout)
       this.autoWaiter.resolve(null)
       this.autoWaiter = null
     }
     this.selection = null
-    this.responseWaiter = null
+    this.cancelResponseWaiter(new Error('应用正在退出'))
     this.stopScanning()
     const peripheral = this.peripheral
     const characteristic = this.characteristic
     const connectingPeripheral = this.connectingId ? this.devices.get(this.connectingId) : null
 
     if (peripheral?.state === 'connected' && characteristic) {
-      await settleWithin(characteristic.writeAsync(OFF_COMMAND, false), QUIT_STEP_TIMEOUT_MS)
+      await settleWithin(characteristic.writeAsync(ALL_OFF_COMMAND, false), QUIT_STEP_TIMEOUT_MS)
       await settleWithin(characteristic.unsubscribeAsync(), QUIT_STEP_TIMEOUT_MS)
       characteristic.removeAllListeners('data')
     }

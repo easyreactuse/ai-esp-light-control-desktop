@@ -3,25 +3,105 @@ import { bluetoothClient, MAX_COMMAND_BYTES } from './bluetooth'
 import './flow.css'
 
 type Page = 'devices' | 'control' | 'codex'
+type ControlOutput = 'rgb' | 'traffic'
+type TrafficLight = 'RED' | 'YELLOW' | 'GREEN'
+type TrafficEffect = 'steady' | 'blink' | 'breathe'
 type SavedDevice = { id: string; name: string }
 type LogEntry = { time: string; command: string; response: string; ok: boolean }
-type CodexState = 'running' | 'complete' | 'idle' | 'error' | 'off'
+type CodexState = 'idle' | 'running' | 'complete' | 'waiting' | 'confirmation' | 'warning' | 'blocked' | 'off'
 type CodexMapping = Record<CodexState, { label: string; description: string; command: string }>
 type CommandOwner = { owner: 'manual' | 'codex'; codexState?: CodexState }
 
-const STORAGE_KEY = 'esp-light-bound-device'
 const CODEX_SETTINGS_KEY = 'esp-light-codex-settings'
 const LAST_COMMAND_KEY = 'esp-light-last-command'
 const LAST_COMMAND_OWNER_KEY = 'esp-light-last-command-owner'
 const encoder = new TextEncoder()
 const LEGACY_RUNNING_COMMAND = '{"cmd":"chase","brightness":25,"step_ms":150}'
+const LEGACY_RGB_RUNNING_COMMAND = '{"cmd":"flow","brightness":25,"speed":25}'
+const LEGACY_RGB_COMPLETE_COMMAND = '{"cmd":"solid","r":0,"g":255,"b":90,"brightness":35,"blink_ms":0}'
+const LEGACY_ALL_RUNNING_COMMAND = '[{"output":"8_BIT_RGB","cmd":"flow","brightness":25,"speed":25},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":500}]'
+const LEGACY_ALL_COMPLETE_COMMAND = '[{"output":"8_BIT_RGB","cmd":"solid","r":0,"g":255,"b":90,"brightness":35,"blink_ms":0},{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":0}]'
+const LEGACY_RGB_IDLE_COMMAND = '{"cmd":"solid","r":255,"g":255,"b":255,"brightness":50,"blink_ms":0}'
+const LEGACY_TRAFFIC_IDLE_COMMAND = '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":0}'
+const LEGACY_TRAFFIC_RUNNING_COMMAND = '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":500}'
+const LEGACY_CURRENT_ALL_RUNNING_COMMAND = '[{"output":"8_BIT_RGB","cmd":"flow","brightness":60,"speed":100},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":500}]'
+const LEGACY_TRAFFIC_GREEN_RUNNING_COMMAND = '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":900}'
+const LEGACY_CURRENT_ALL_GREEN_RUNNING_COMMAND = '[{"output":"8_BIT_RGB","cmd":"flow","brightness":60,"speed":100},{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":900}]'
+const CODEX_STATES: CodexState[] = ['idle', 'running', 'complete', 'waiting', 'confirmation', 'warning', 'blocked', 'off']
 
 const DEFAULT_CODEX_MAPPING: CodexMapping = {
-  running: { label: '运行中', description: '收到任务或正在调用工具', command: '{"cmd":"flow","brightness":25,"speed":25}' },
-  complete: { label: '已完成', description: 'Codex 正常结束当前任务', command: '{"cmd":"solid","r":0,"g":255,"b":90,"brightness":35,"blink_ms":0}' },
-  idle: { label: '闲置', description: '完成后 5 分钟没有新的 Hook 事件', command: '{"cmd":"solid","r":255,"g":255,"b":255,"brightness":50,"blink_ms":0}' },
-  error: { label: '需要处理', description: 'Codex 正在等待授权或人工处理', command: '{"cmd":"solid","r":255,"g":20,"b":20,"brightness":40,"blink_ms":350}' },
+  running: { label: '运行中', description: '收到任务或正在调用工具', command: '{"cmd":"flow","brightness":60,"speed":100}' },
+  complete: { label: '已完成', description: '任务完成后双闪提示，再自动进入空闲', command: '{"cmd":"solid","r":0,"g":255,"b":90,"brightness":40,"blink_ms":250}' },
+  idle: { label: '空闲', description: '系统在线且当前没有任务', command: '{"cmd":"off"}' },
+  waiting: { label: '等待中', description: '正在等待命令、接口或外部服务返回', command: '{"cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":0}' },
+  confirmation: { label: '待确认', description: '需要用户输入、授权、选择或确认', command: '{"cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":900}' },
+  warning: { label: '警告', description: '出现异常，但任务仍可能继续', command: '{"cmd":"solid","r":255,"g":150,"b":0,"brightness":40,"blink_ms":250}' },
+  blocked: { label: '已阻塞', description: '任务出错且无法继续，需要人工处理', command: '{"cmd":"solid","r":255,"g":20,"b":20,"brightness":40,"blink_ms":0}' },
   off: { label: 'Codex 已关闭', description: 'Codex 会话正常结束', command: '{"cmd":"off"}' },
+}
+
+const TRAFFIC_CODEX_MAPPING: CodexMapping = {
+  idle: { label: '空闲', description: '系统在线且当前没有任务', command: '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":0}' },
+  running: { label: '进行中', description: '正在思考、写代码或修改文件', command: '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"effect":"breathe","period_ms":1800}' },
+  complete: { label: '已完成', description: '双闪提示后自动回到空闲', command: '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":250}' },
+  waiting: { label: '等待中', description: '正在等待命令、接口或外部服务返回', command: '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":0}' },
+  confirmation: { label: '待确认', description: '需要用户输入、授权、选择或确认', command: '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"effect":"breathe","period_ms":1800}' },
+  warning: { label: '警告', description: '出现异常，但任务仍可能继续', command: '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":250}' },
+  blocked: { label: '已阻塞', description: '任务出错且无法继续，需要人工处理', command: '{"output":"TRAFFIC_LIGHT","light":["RED"],"blink_ms":0}' },
+  off: { label: 'Codex 已关闭', description: 'Codex 会话正常结束', command: '{"output":"TRAFFIC_LIGHT","light":[]}' },
+}
+
+const ALL_CODEX_MAPPING: CodexMapping = {
+  idle: { label: '空闲', description: '系统在线且当前没有任务', command: '[{"output":"8_BIT_RGB","cmd":"off"},{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":0}]' },
+  running: { label: '进行中', description: '正在思考、写代码或修改文件', command: '[{"output":"8_BIT_RGB","cmd":"flow","brightness":60,"speed":100},{"output":"TRAFFIC_LIGHT","light":["GREEN"],"effect":"breathe","period_ms":1800}]' },
+  complete: { label: '已完成', description: '双闪提示后自动回到空闲', command: '[{"output":"8_BIT_RGB","cmd":"solid","r":0,"g":255,"b":90,"brightness":40,"blink_ms":250},{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":250}]' },
+  waiting: { label: '等待中', description: '正在等待命令、接口或外部服务返回', command: '[{"output":"8_BIT_RGB","cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":0},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":0}]' },
+  confirmation: { label: '待确认', description: '需要用户输入、授权、选择或确认', command: '[{"output":"8_BIT_RGB","cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":900},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"effect":"breathe","period_ms":1800}]' },
+  warning: { label: '警告', description: '出现异常，但任务仍可能继续', command: '[{"output":"8_BIT_RGB","cmd":"solid","r":255,"g":150,"b":0,"brightness":40,"blink_ms":250},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":250}]' },
+  blocked: { label: '已阻塞', description: '任务出错且无法继续，需要人工处理', command: '[{"output":"8_BIT_RGB","cmd":"solid","r":255,"g":20,"b":20,"brightness":40,"blink_ms":0},{"output":"TRAFFIC_LIGHT","light":["RED"],"blink_ms":0}]' },
+  off: { label: 'Codex 已关闭', description: 'Codex 会话正常结束', command: '[{"output":"8_BIT_RGB","cmd":"off"},{"output":"TRAFFIC_LIGHT","light":[]}]' },
+}
+
+function validateParsedCommand(parsed: unknown): string | null {
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') return '数组中的每条指令都必须是对象'
+  const value = parsed as Record<string, unknown>
+  if (value.output === 'TRAFFIC_LIGHT') {
+    const validLights = Array.isArray(value.light) && value.light.every((light) => typeof light === 'string' && ['RED', 'YELLOW', 'GREEN'].includes(light))
+    const validBlink = value.blink_ms === undefined || (Number.isInteger(value.blink_ms) && Number(value.blink_ms) >= 0 && Number(value.blink_ms) <= 60000)
+    const validEffect = value.effect === undefined || (typeof value.effect === 'string' && ['steady', 'blink', 'breathe'].includes(value.effect))
+    const validPeriod = value.period_ms === undefined || (Number.isInteger(value.period_ms) && Number(value.period_ms) >= 400 && Number(value.period_ms) <= 20000)
+    if (!validLights) return '交通灯指令需要有效的 light 数组'
+    if (!validBlink) return 'blink_ms 需要是 0–60000 的整数'
+    if (!validEffect) return 'effect 只能是 steady、blink 或 breathe'
+    if (!validPeriod) return 'period_ms 需要是 400–20000 的整数'
+    if (value.effect === 'blink' && !(Number(value.blink_ms) > 0)) return 'blink 模式需要大于 0 的 blink_ms'
+    return null
+  }
+  if (value.output !== undefined && value.output !== '8_BIT_RGB') return 'output 只能是 8_BIT_RGB 或 TRAFFIC_LIGHT'
+  if (typeof value.cmd !== 'string') return 'RGB 指令需要字符串类型的 cmd 字段'
+  return null
+}
+
+function validateProtocolCommand(command: string) {
+  const bytes = encoder.encode(command).byteLength
+  if (bytes > MAX_COMMAND_BYTES) return { valid: false, bytes, message: `超过 ${MAX_COMMAND_BYTES} 字节限制` }
+  try {
+    const parsed: unknown = JSON.parse(command)
+    if (Array.isArray(parsed)) {
+      if (parsed.length === 0) return { valid: false, bytes, message: '命令数组不能为空' }
+      for (let index = 0; index < parsed.length; index += 1) {
+        const error = validateParsedCommand(parsed[index])
+        if (error) return { valid: false, bytes, message: `第 ${index + 1} 条：${error}` }
+      }
+      return { valid: true, bytes, message: `${parsed.length} 条指令将同时执行` }
+    }
+    const error = validateParsedCommand(parsed)
+    return error
+      ? { valid: false, bytes, message: error }
+      : { valid: true, bytes, message: '指令格式正确' }
+  } catch {
+    return { valid: false, bytes, message: 'JSON 格式不正确' }
+  }
 }
 
 const Icon = ({ name }: { name: 'device' | 'control' | 'bluetooth' | 'spark' | 'codex' }) => {
@@ -61,13 +141,12 @@ function readLastCommandOwner() {
 
 export default function App() {
   const [page, setPage] = useState<Page>('devices')
-  const [savedDevice, setSavedDevice] = useState<SavedDevice | null>(() => {
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null') }
-    catch { return null }
-  })
+  const [controlOutput, setControlOutput] = useState<ControlOutput>('rgb')
+  const [savedDevice, setSavedDevice] = useState<SavedDevice | null>(null)
   const [connected, setConnected] = useState(false)
   const [busy, setBusy] = useState(false)
   const [scanning, setScanning] = useState(false)
+  const [replacingDevice, setReplacingDevice] = useState(false)
   const [devices, setDevices] = useState<BluetoothDeviceInfo[]>([])
   const [notice, setNotice] = useState('')
   const [color, setColor] = useState('#ff7a1a')
@@ -77,17 +156,44 @@ export default function App() {
   const [stepMs, setStepMs] = useState(150)
   const [flowBrightness, setFlowBrightness] = useState(25)
   const [flowSpeed, setFlowSpeed] = useState(25)
+  const [trafficLights, setTrafficLights] = useState<TrafficLight[]>(['YELLOW'])
+  const [trafficEffect, setTrafficEffect] = useState<TrafficEffect>('steady')
+  const [trafficBlinkMs, setTrafficBlinkMs] = useState(500)
+  const [trafficBreathePeriodMs, setTrafficBreathePeriodMs] = useState(1800)
   const [customJson, setCustomJson] = useState('{\n  "cmd": "solid",\n  "r": 80,\n  "g": 120,\n  "b": 255,\n  "brightness": 30\n}')
   const [logs, setLogs] = useState<LogEntry[]>([])
   const [codexMapping, setCodexMapping] = useState<CodexMapping>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(CODEX_SETTINGS_KEY) || '{}').mapping || {}
-      const mapping = { ...DEFAULT_CODEX_MAPPING, ...saved }
+      const legacyTrafficPreset = saved.running?.command === LEGACY_TRAFFIC_RUNNING_COMMAND
+        || saved.running?.command === LEGACY_TRAFFIC_GREEN_RUNNING_COMMAND
+      const legacyAllPreset = saved.running?.command === LEGACY_ALL_RUNNING_COMMAND
+        || saved.running?.command === LEGACY_CURRENT_ALL_RUNNING_COMMAND
+        || saved.running?.command === LEGACY_CURRENT_ALL_GREEN_RUNNING_COMMAND
+      const base = legacyTrafficPreset ? TRAFFIC_CODEX_MAPPING : legacyAllPreset ? ALL_CODEX_MAPPING : DEFAULT_CODEX_MAPPING
+      const mapping = Object.fromEntries(CODEX_STATES.map((state) => [state, saved[state] || base[state]])) as CodexMapping
+      if (legacyTrafficPreset || legacyAllPreset) {
+        mapping.running = base.running
+        mapping.complete = base.complete
+        mapping.idle = base.idle
+        mapping.confirmation = base.confirmation
+      }
       if (mapping.running?.command === LEGACY_RUNNING_COMMAND) {
         mapping.running = DEFAULT_CODEX_MAPPING.running
+      } else if (mapping.running?.command === LEGACY_RGB_RUNNING_COMMAND) {
+        mapping.running = DEFAULT_CODEX_MAPPING.running
+      } else if (mapping.running?.command === LEGACY_ALL_RUNNING_COMMAND) {
+        mapping.running = ALL_CODEX_MAPPING.running
       }
-      if (mapping.error?.description === '结束消息包含失败关键词') {
-        mapping.error = { ...mapping.error, label: '需要处理', description: 'Codex 正在等待授权或人工处理' }
+      if (mapping.complete?.command === LEGACY_RGB_COMPLETE_COMMAND) {
+        mapping.complete = DEFAULT_CODEX_MAPPING.complete
+      } else if (mapping.complete?.command === LEGACY_ALL_COMPLETE_COMMAND) {
+        mapping.complete = ALL_CODEX_MAPPING.complete
+      }
+      if (mapping.idle?.command === LEGACY_RGB_IDLE_COMMAND) {
+        mapping.idle = DEFAULT_CODEX_MAPPING.idle
+      } else if (mapping.idle?.command === LEGACY_TRAFFIC_IDLE_COMMAND) {
+        mapping.idle = TRAFFIC_CODEX_MAPPING.idle
       }
       return mapping
     }
@@ -100,11 +206,12 @@ export default function App() {
   const [integration, setIntegration] = useState<{ installed: boolean; upgraded?: boolean; path: string; logPath: string } | null>(null)
   const [codexState, setCodexState] = useState<CodexState>('off')
   const [lastCodexEvent, setLastCodexEvent] = useState<string>('尚未收到 Codex 事件')
-  const autoReconnectStarted = useRef(false)
   const lastHookStateLoaded = useRef(false)
+  const commandInFlight = useRef(false)
 
-  useEffect(() => bluetoothClient.onConnectionChange((isConnected) => {
+  useEffect(() => bluetoothClient.onConnectionChange((isConnected, device) => {
     setConnected(isConnected)
+    if (device) setSavedDevice(device)
     if (isConnected) {
       setScanning(false)
       setDevices([])
@@ -115,23 +222,12 @@ export default function App() {
   }), [])
 
   useEffect(() => {
-    if (!savedDevice || autoReconnectStarted.current) return
-    autoReconnectStarted.current = true
-    setNotice(`正在自动连接 ${savedDevice.name}…`)
-    window.codexIntegration.configure({
-      enabled: automationEnabled,
-      mapping: codexMapping,
-      lastCommand: localStorage.getItem(LAST_COMMAND_KEY),
-      lastCommandOwner: readLastCommandOwner(),
-    }).then(() => bluetoothClient.reconnect(savedDevice.id)).then((info) => {
-      if (!info) {
-        setNotice(`暂未找到 ${savedDevice.name}；自动扫描已停止，可点击“重新连接”再次扫描`)
-        return
-      }
-      setSavedDevice(info)
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(info))
-      setNotice(`已连接 ${info.name}`)
-    }).catch((error) => setNotice(`自动连接失败：${friendlyError(error)}`))
+    window.desktopBluetooth.getState().then((state) => {
+      setConnected(state.connected)
+      const device = state.savedDevice || state.device
+      if (!device) return
+      setSavedDevice(device)
+    }).catch((error) => setNotice(`同步蓝牙状态失败：${friendlyError(error)}`))
   }, [])
 
   useEffect(() => {
@@ -165,33 +261,25 @@ export default function App() {
   }, [codexMapping])
 
   const jsonState = useMemo(() => {
-    const bytes = encoder.encode(customJson).byteLength
-    try {
-      const parsed = JSON.parse(customJson)
-      if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw new Error()
-      if (typeof parsed.cmd !== 'string') return { valid: false, bytes, message: '需要字符串类型的 cmd 字段' }
-      if (bytes > MAX_COMMAND_BYTES) return { valid: false, bytes, message: `超过 ${MAX_COMMAND_BYTES} 字节限制` }
-      return { valid: true, bytes, message: 'JSON 格式正确' }
-    } catch {
-      return { valid: false, bytes, message: 'JSON 格式不正确' }
-    }
+    return validateProtocolCommand(customJson)
   }, [customJson])
 
-  async function startBinding(preferredId?: string) {
+  async function startBinding(preferredId?: string, replace = false) {
     setBusy(true)
     setNotice('')
     setDevices([])
+    setReplacingDevice(replace)
     setScanning(true)
     try {
       const info = await bluetoothClient.bind(preferredId)
       setSavedDevice(info)
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(info))
       setScanning(false)
       setNotice(`已连接 ${info.name}`)
     } catch (error) {
       setScanning(false)
       setNotice(friendlyError(error))
     } finally {
+      setReplacingDevice(false)
       setBusy(false)
     }
   }
@@ -204,12 +292,12 @@ export default function App() {
   function cancelScan() {
     window.desktopBluetooth.cancelSelection()
     setScanning(false)
+    setReplacingDevice(false)
   }
 
   async function unbind() {
     setBusy(true)
     try { await bluetoothClient.forget() } catch { /* OS may not expose forget(). */ }
-    localStorage.removeItem(STORAGE_KEY)
     localStorage.removeItem(LAST_COMMAND_KEY)
     localStorage.removeItem(LAST_COMMAND_OWNER_KEY)
     setSavedDevice(null)
@@ -219,9 +307,9 @@ export default function App() {
   }
 
   async function send(command: object | string) {
+    if (commandInFlight.current) return
+    commandInFlight.current = true
     const outgoing = typeof command === 'string' ? command : JSON.stringify(command)
-    setBusy(true)
-    setNotice('')
     try {
       const response = await bluetoothClient.send(command)
       let ok = true
@@ -234,7 +322,7 @@ export default function App() {
       setLogs((previous) => [{ time: new Date().toLocaleTimeString('zh-CN', { hour12: false }), command: outgoing, response, ok: false }, ...previous].slice(0, 20))
       setNotice(response)
     } finally {
-      setBusy(false)
+      commandInFlight.current = false
     }
   }
 
@@ -257,13 +345,16 @@ export default function App() {
   }
 
   function commandIsValid(command: string) {
-    try {
-      const parsed = JSON.parse(command)
-      return parsed && typeof parsed === 'object' && typeof parsed.cmd === 'string' && encoder.encode(command).byteLength <= MAX_COMMAND_BYTES
-    } catch { return false }
+    return validateProtocolCommand(command).valid
   }
 
   const solidCommand = () => send({ cmd: 'solid', ...parseColor(color), brightness, blink_ms: blinkMs })
+  const toggleTrafficLight = (light: TrafficLight) => {
+    setTrafficLights((previous) => previous.includes(light) ? previous.filter((item) => item !== light) : [...previous, light])
+  }
+  const sendTrafficLights = () => send(trafficEffect === 'breathe'
+    ? { output: 'TRAFFIC_LIGHT', light: trafficLights, effect: 'breathe', period_ms: trafficBreathePeriodMs }
+    : { output: 'TRAFFIC_LIGHT', light: trafficLights, effect: trafficEffect, blink_ms: trafficEffect === 'blink' ? trafficBlinkMs : 0 })
 
   return (
     <div className="app-shell">
@@ -300,19 +391,19 @@ export default function App() {
                 <h2>{savedDevice ? savedDevice.name : '绑定你的 ESP 灯光设备'}</h2>
                 <p>{savedDevice ? `设备标识 ${savedDevice.id}` : '打开设备电源并确认蓝牙广播已开启。应用只会显示支持 ESP RGB Light 服务的设备。'}</p>
                 <div className="hero-actions">
-                    {connected ? <><button className="primary" onClick={() => setPage('control')}>进入控制台 <span>→</span></button><button className="ghost" disabled={busy} onClick={() => startBinding()}>更换设备</button></> : <button className="primary" disabled={busy} onClick={() => startBinding(savedDevice?.id)}>{savedDevice ? '重新连接' : '扫描并绑定'} <span>⌁</span></button>}
+                    {connected ? <><button className="primary" onClick={() => setPage('control')}>进入控制台 <span>→</span></button><button className="ghost" disabled={busy} onClick={() => startBinding(undefined, true)}>更换设备</button></> : <button className="primary" disabled={busy} onClick={() => startBinding(savedDevice?.id)}>{savedDevice ? '重新连接' : '扫描并绑定'} <span>⌁</span></button>}
                   {savedDevice && <button className="ghost danger" disabled={busy} onClick={unbind}>解除绑定</button>}
                 </div>
               </div>
             </div>
 
-            {scanning && !connected && (
+            {scanning && (
               <div className="scan-panel">
-                <div className="panel-title"><div><span className="scanner-dot" /><strong>正在扫描附近设备</strong><p>选择一个设备以完成绑定</p></div><button className="ghost" onClick={cancelScan}>取消</button></div>
+                <div className="panel-title"><div><span className="scanner-dot" /><strong>正在扫描附近设备</strong><p>{replacingDevice ? '当前绑定会保留到新设备连接成功后，再自动完成更换' : '选择一个设备以完成绑定'}</p></div><button className="ghost" onClick={cancelScan}>取消</button></div>
                 <div className="device-list">
                   {devices.length === 0 ? <div className="empty-scan"><span className="loader" />正在发现 ESP RGB Light…</div> : devices.map((device) => (
                     <button className="device-row" key={device.id} onClick={() => chooseDevice(device.id)}>
-                      <span className="row-icon"><Icon name="bluetooth" /></span><span><strong>{device.name}</strong><small>{device.id}</small></span><span className="bind-action">绑定 →</span>
+                      <span className="row-icon"><Icon name="bluetooth" /></span><span><strong>{device.name}</strong><small>{device.id}</small></span><span className="bind-action">{replacingDevice ? '更换' : '绑定'} →</span>
                     </button>
                   ))}
                 </div>
@@ -328,6 +419,11 @@ export default function App() {
         ) : page === 'control' ? (
           <section className="control-page">
             {!connected && <div className="offline-banner"><span>当前没有已连接的设备</span><button onClick={() => setPage('devices')}>前往设备管理 →</button></div>}
+            <div className="output-tabs" role="tablist" aria-label="灯光输出类型">
+              <button role="tab" aria-selected={controlOutput === 'rgb'} className={controlOutput === 'rgb' ? 'active' : ''} onClick={() => setControlOutput('rgb')}>8 位 RGB</button>
+              <button role="tab" aria-selected={controlOutput === 'traffic'} className={controlOutput === 'traffic' ? 'active' : ''} onClick={() => setControlOutput('traffic')}>Traffic light</button>
+            </div>
+            {controlOutput === 'rgb' ? (
             <div className="control-grid">
               <article className="control-card solid-card">
                 <div className="card-heading"><div><span className="section-tag">SOLID COLOR</span><h2>纯色与闪烁</h2></div><div className="color-preview" style={{ background: color, boxShadow: `0 0 35px ${color}66` }} /></div>
@@ -359,12 +455,29 @@ export default function App() {
                 <div className="quick-actions"><button disabled={!connected || busy} onClick={() => send({ cmd: 'off' })}><span className="power">○</span><strong>关闭灯光</strong><small>{'{"cmd":"off"}'}</small></button><button disabled={!connected || busy} onClick={() => send({ cmd: 'solid', r: 0, g: 255, b: 90, brightness: 35, blink_ms: 0 })}><span>●</span><strong>测试绿灯</strong><small>固件支持的 solid 指令</small></button></div>
               </article>
 
-              <article className="control-card custom-card">
-                <div className="card-heading"><div><span className="section-tag">RAW COMMAND</span><h2>自定义 JSON 指令</h2></div><span className={`validity ${jsonState.valid ? 'valid' : ''}`}>{jsonState.message}</span></div>
-                <textarea spellCheck={false} value={customJson} onChange={(e) => setCustomJson(e.target.value)} />
-                <div className="editor-footer"><span className={jsonState.bytes > MAX_COMMAND_BYTES ? 'over' : ''}>{jsonState.bytes} / {MAX_COMMAND_BYTES} bytes</span><button className="primary" disabled={!connected || busy || !jsonState.valid} onClick={() => send(customJson)}>发送指令 <span>⌁</span></button></div>
-              </article>
             </div>
+            ) : (
+              <div className="control-grid traffic-grid">
+                <article className={`control-card traffic-card effect-${trafficEffect}`}>
+                  <div className="card-heading"><div><span className="section-tag">TRAFFIC LIGHT</span><h2>红黄绿交通灯</h2></div><small>可同时选择多个灯</small></div>
+                  <div className="traffic-light-picker">
+                    {(['RED', 'YELLOW', 'GREEN'] as TrafficLight[]).map((light) => <button key={light} className={`${light.toLowerCase()} ${trafficLights.includes(light) ? 'active' : ''}`} aria-pressed={trafficLights.includes(light)} onClick={() => toggleTrafficLight(light)}><i /><strong>{{ RED: '红灯', YELLOW: '黄灯', GREEN: '绿灯' }[light]}</strong><small>{light}</small></button>)}
+                  </div>
+                  <div className="traffic-effect-tabs" role="group" aria-label="交通灯效果">
+                    {([['steady', '常亮'], ['blink', '闪烁'], ['breathe', '呼吸']] as [TrafficEffect, string][]).map(([effect, label]) => <button key={effect} className={trafficEffect === effect ? 'active' : ''} aria-pressed={trafficEffect === effect} onClick={() => setTrafficEffect(effect)}>{label}</button>)}
+                  </div>
+                  {trafficEffect === 'blink' && <label><span>闪烁间隔 <b>{trafficBlinkMs} ms</b></span><input type="range" min="100" max="2000" step="100" value={trafficBlinkMs} onChange={(event) => setTrafficBlinkMs(Number(event.target.value))} /></label>}
+                  {trafficEffect === 'breathe' && <label><span>呼吸周期 <b>{(trafficBreathePeriodMs / 1000).toFixed(1)} 秒</b></span><input type="range" min="400" max="6000" step="100" value={trafficBreathePeriodMs} onChange={(event) => setTrafficBreathePeriodMs(Number(event.target.value))} /></label>}
+                  <div className="traffic-actions"><button className="ghost" disabled={!connected || busy} onClick={() => send({ output: 'TRAFFIC_LIGHT', light: [] })}>全部关闭</button><button className="primary" disabled={!connected || busy} onClick={sendTrafficLights}>应用交通灯</button></div>
+                </article>
+              </div>
+            )}
+
+            <article className="control-card custom-card control-raw-card">
+              <div className="card-heading"><div><span className="section-tag">RAW COMMAND</span><h2>自定义 JSON 指令</h2></div><span className={`validity ${jsonState.valid ? 'valid' : ''}`}>{jsonState.message}</span></div>
+              <textarea spellCheck={false} value={customJson} onChange={(e) => setCustomJson(e.target.value)} />
+              <div className="editor-footer"><span className={jsonState.bytes > MAX_COMMAND_BYTES ? 'over' : ''}>{jsonState.bytes} / {MAX_COMMAND_BYTES} bytes</span><button className="primary" disabled={!connected || busy || !jsonState.valid} onClick={() => send(customJson)}>发送指令 <span>⌁</span></button></div>
+            </article>
 
             <article className="history-card">
               <div className="card-heading"><div><span className="section-tag">COMMAND LOG</span><h2>最近指令</h2></div>{logs.length > 0 && <button className="ghost" onClick={() => setLogs([])}>清空</button>}</div>
@@ -398,9 +511,9 @@ export default function App() {
 
             {!connected && <div className="offline-banner"><span>Hooks 可以继续记录状态，但发送灯光前需要连接 ESP 设备</span><button onClick={() => setPage('devices')}>连接设备 →</button></div>}
 
-            <div className="mapping-heading"><div><span className="section-tag">STATUS MAPPING</span><h2>状态灯光映射</h2></div><button className="ghost" onClick={() => setCodexMapping(DEFAULT_CODEX_MAPPING)}>恢复默认</button></div>
+            <div className="mapping-heading"><div><span className="section-tag">STATUS MAPPING</span><h2>状态灯光映射</h2></div><div className="mapping-presets"><span>快速设置</span><button className="ghost" onClick={() => setCodexMapping(DEFAULT_CODEX_MAPPING)}>恢复 8 位 RGB 默认</button><button className="ghost" onClick={() => setCodexMapping(TRAFFIC_CODEX_MAPPING)}>恢复 Traffic light 默认</button><button className="ghost" onClick={() => setCodexMapping(ALL_CODEX_MAPPING)}>合并默认</button></div></div>
             <div className="mapping-grid">
-              {(Object.keys(codexMapping) as CodexState[]).map((state) => {
+              {CODEX_STATES.map((state) => {
                 const mapping = codexMapping[state]
                 const valid = commandIsValid(mapping.command)
                 return <article className={`mapping-card mapping-${state}`} key={state}>
@@ -412,7 +525,7 @@ export default function App() {
             </div>
 
             <article className="detection-card">
-              <div><span className="section-tag">EVENT DETECTION</span><h2>状态判断规则</h2><p>状态只由 Codex 生命周期事件决定：Stop / SubagentStop 表示完成，完成后连续 5 分钟没有新事件则进入闲置；PermissionRequest 表示需要处理，不再分析回复文本。</p></div>
+              <div><span className="section-tag">EVENT DETECTION</span><h2>状态判断规则</h2><p>状态由 Codex 生命周期事件决定：任务提交后进入进行中；工具执行期间为等待中；PermissionRequest 为待确认；工具失败为警告；明确失败且无法继续时为已阻塞；正常完成短暂提示后自动回到空闲。</p></div>
               <div className="detection-note"><strong>关闭状态说明</strong><span>正常退出、归档或结束会话会触发熄灯；Codex 被强制终止时无法保证收到事件。</span></div>
             </article>
           </section>

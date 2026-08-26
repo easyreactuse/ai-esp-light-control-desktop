@@ -28,13 +28,13 @@ test('an untracked SessionEnd preserves the current aggregate state', () => {
   const dataDir = makeDataDir()
   const statePath = path.join(dataDir, 'state.json')
   const original = `${JSON.stringify({
-    schema_version: 7,
-    aggregate_state: 'running',
+    schema_version: 8,
+    aggregate_state: 'waiting',
     updated_at: Date.now(),
     last_event: 'PreToolUse',
     last_payload: { session_id: 'current-task' },
     tasks: {
-      'current-task': { state: 'running', event: 'PreToolUse', workspace: '/tmp/workspace', updated_at: Date.now() },
+      'current-task': { state: 'waiting', event: 'PreToolUse', workspace: '/tmp/workspace', updated_at: Date.now() },
     },
   }, null, 2)}\n`
   fs.writeFileSync(statePath, original)
@@ -48,7 +48,7 @@ test('an untracked SessionEnd preserves the current aggregate state', () => {
 test('a tracked SessionEnd removes that task and turns an empty aggregate off', () => {
   const dataDir = makeDataDir()
   fs.writeFileSync(path.join(dataDir, 'state.json'), `${JSON.stringify({
-    schema_version: 7,
+    schema_version: 8,
     aggregate_state: 'complete',
     updated_at: Date.now(),
     last_event: 'Stop',
@@ -69,7 +69,7 @@ test('opening Codex without a prompt is idle and removes stale running tasks', (
   const dataDir = makeDataDir()
   const statePath = path.join(dataDir, 'state.json')
   fs.writeFileSync(statePath, `${JSON.stringify({
-    schema_version: 7,
+    schema_version: 8,
     aggregate_state: 'running',
     updated_at: Date.now() - 5 * 60 * 1000,
     last_event: 'PreToolUse',
@@ -96,4 +96,35 @@ test('a compact SessionStart keeps an active turn running', () => {
   const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
   assert.equal(state.aggregate_state, 'running')
   assert.equal(state.tasks['active-session'].state, 'running')
+})
+
+test('lifecycle events map to the expanded Codex states', () => {
+  const cases = [
+    ['UserPromptSubmit', {}, 'running'],
+    ['PreToolUse', {}, 'waiting'],
+    ['PostToolUse', {}, 'running'],
+    ['PermissionRequest', {}, 'confirmation'],
+    ['PostToolUseFailure', {}, 'warning'],
+    ['PostToolUse', { tool_response: { is_error: true } }, 'warning'],
+    ['Stop', {}, 'complete'],
+    ['Stop', { success: false }, 'blocked'],
+    ['SessionEnd', { reason: 'failed' }, 'blocked'],
+  ]
+
+  for (const [eventName, payload, expected] of cases) {
+    const dataDir = makeDataDir()
+    runHookWithPayload(dataDir, eventName, { session_id: 'task', cwd: '/tmp/workspace', ...payload })
+    const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+    assert.equal(state.aggregate_state, expected, eventName)
+    assert.equal(state.tasks.task.state, expected, eventName)
+  }
+})
+
+test('a blocking state takes precedence over other active tasks', () => {
+  const dataDir = makeDataDir()
+  runHook(dataDir, 'UserPromptSubmit', 'running-task')
+  runHookWithPayload(dataDir, 'Stop', { session_id: 'blocked-task', cwd: '/tmp/workspace', status: 'failed' })
+
+  const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'blocked')
 })
