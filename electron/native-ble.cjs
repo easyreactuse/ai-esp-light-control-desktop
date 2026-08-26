@@ -224,7 +224,7 @@ class NativeBleController {
   async startScanning() {
     const state = this.noble.state || this.noble._state
     if (state !== 'poweredOn') {
-      if (state === 'unauthorized') throw new Error('未获得蓝牙权限，请在系统设置中允许 ESP Light Control 使用蓝牙')
+      if (state === 'unauthorized') throw new Error('未获得蓝牙权限，请在系统设置中允许 AI ESP LIGHT CONTROL 使用蓝牙')
       if (state === 'poweredOff') throw new Error('蓝牙已关闭')
       return
     }
@@ -271,7 +271,7 @@ class NativeBleController {
       const { characteristics } = await peripheral.discoverSomeServicesAndCharacteristicsAsync([SERVICE_UUID], [CHARACTERISTIC_UUID])
       if (generation !== this.connectionGeneration || this.shuttingDown) throw new Error('连接已取消')
       const characteristic = characteristics.find((item) => item.uuid === CHARACTERISTIC_UUID)
-      if (!characteristic) throw new Error('未找到 ESP Light 控制特征')
+      if (!characteristic) throw new Error('未找到 AI ESP LIGHT CONTROL 控制特征')
 
       characteristic.on('data', (data) => {
         if (this.characteristic !== characteristic) return

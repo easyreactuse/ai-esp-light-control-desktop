@@ -230,7 +230,7 @@ async function setHooksInstalled(installed) {
     for (const event of HOOK_EVENTS) {
       const group = {
         ...(event === 'PreToolUse' || event === 'PostToolUse' || event === 'PostToolUseFailure' || event === 'PermissionRequest' || event === 'SubagentStop' ? { matcher: '.*' } : {}),
-        hooks: [{ type: 'command', command: hookCommand(event), timeout: 5, statusMessage: `ESP Light: ${event}` }],
+        hooks: [{ type: 'command', command: hookCommand(event), timeout: 5, statusMessage: `AI ESP LIGHT CONTROL: ${event}` }],
       }
       config.hooks[event] = [...(config.hooks[event] || []), group]
     }

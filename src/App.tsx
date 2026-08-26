@@ -361,7 +361,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark"><Icon name="spark" /></div>
-          <div><strong>ESP Light</strong><span>BLE CONTROL</span></div>
+          <div><strong>AI ESP LIGHT</strong><span>CONTROL</span></div>
         </div>
         <nav>
           <button className={page === 'devices' ? 'active' : ''} onClick={() => setPage('devices')}><Icon name="device" /><span>设备管理</span></button>
