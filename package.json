@@ -1,7 +1,13 @@
 {
   "name": "ai-esp-light-control-desktop",
   "version": "0.1.0",
-  "author": "easyreactuse",
+  "author": {
+    "name": "easyreactuse",
+    "email": "easyreactuse@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/easyreactuse/ai-esp-light-control-desktop",
+  "repository": "https://github.com/easyreactuse/ai-esp-light-control-desktop.git",
+  "desktopName": "ai-esp-light-control.desktop",
   "private": true,
   "type": "module",
   "description": "AI ESP LIGHT CONTROL desktop app with Codex status integration",
@@ -73,7 +79,8 @@
         "deb"
       ],
       "category": "Utility",
-      "icon": "icon.png"
+      "icon": "icon.png",
+      "syncDesktopName": true
     }
   }
 }
