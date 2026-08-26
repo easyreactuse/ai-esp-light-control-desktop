@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "author": {
     "name": "easyreactuse",
-    "email": "easyreactuse@users.noreply.github.com"
+    "email": "bitpunker@proton.me"
   },
   "homepage": "https://github.com/easyreactuse/ai-esp-light-control-desktop",
   "repository": "https://github.com/easyreactuse/ai-esp-light-control-desktop.git",
@@ -74,6 +74,7 @@
       "icon": "icon.ico"
     },
     "linux": {
+      "maintainer": "easyreactuse <bitpunker@proton.me>",
       "target": [
         "AppImage",
         "deb"

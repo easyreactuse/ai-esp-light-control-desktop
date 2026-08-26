@@ -13,7 +13,7 @@ Use it with the companion [ESP32-C3 Firmware](https://github.com/easyreactuse/ai
 - Control solid color, brightness, blinking, rainbow chase, and synchronized color flow
 - Validate and send custom JSON commands up to 255 bytes
 - Subscribe to Notify and fall back to Read when a response times out
-- Detect running, complete, idle, attention-needed, and shutdown states through Codex Hooks
+- Detect running, complete, idle, attention-needed, and inactive states through Codex Hooks and inactivity timing
 - Configure an independent JSON light command for every Codex state
 - Keep BLE delivery and Codex automation running in the Electron background process when the control window is closed
 - Simplified Chinese and English interface, following the operating-system language by default with an in-app override
@@ -62,13 +62,13 @@ Default status mapping:
 | Confirmation needed | Yellow breathing or blinking |
 | Warning | Fast yellow or amber blink |
 | Blocked | Steady red |
-| Session closed | Lights off |
+| Inactive (five minutes after idle) | Lights off |
 
-Status detection is event-driven. `UserPromptSubmit`, `PreToolUse`, and `PostToolUse` indicate active work. A normal `SessionStart` is idle, while `SessionStart(source: compact)` remains active during context compaction. `Stop` and `SubagentStop` indicate completion. `PermissionRequest` requires confirmation. Running or completed state returns to idle after five minutes with no new Hook event, and any new event cancels that timer.
+Status detection is event-driven. `UserPromptSubmit`, `PreToolUse`, and `PostToolUse` indicate active work. A normal `SessionStart` is idle, while `SessionStart(source: compact)` remains active during context compaction. `Stop` and `SubagentStop` indicate completion. `PermissionRequest` requires confirmation. Completed state returns to idle after its brief notification; running state also falls back to idle after five minutes with no new Hook event. Five more minutes without activity changes idle to inactive, and any new event cancels that timer.
 
 The app does not inspect final response text, so words such as “error,” `failed`, or a question mark do not cause false state changes. Normal exit, archive, or session end can turn the lights off. A process forcibly terminated by the operating system may not emit a final Hook event.
 
-Upgrade compatibility: on the first new event, current Hooks remove legacy derived states that were based on response text without deleting Codex conversations. A `SessionEnd` from a historical task that is no longer tracked is logged but does not overwrite the current aggregate state.
+Upgrade compatibility: on the first new event, current Hooks remove legacy derived states that were based on response text without deleting Codex conversations. Legacy `SessionEnd` events are still handled safely by the local hook program, but new installations no longer register that event as a desktop-close signal.
 
 ## Development and builds
 

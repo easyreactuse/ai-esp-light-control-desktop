@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, nativeImage, powerMonitor } = require('elec
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const { NativeBleController } = require('./native-ble.cjs')
+const { resolveTimedCodexState } = require('./codex-state.cjs')
 
 let mainWindow = null
 let ble = null
@@ -19,11 +20,9 @@ function handleSystemResume() {
 }
 
 const HOOK_MARKER = 'codex-light-hook'
-const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V10'
+const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V11'
 const HOOK_STATE_VERSION = 8
-const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Stop', 'SubagentStop', 'SessionEnd']
-const COMPLETE_DISPLAY_MS = 2000
-const RUNNING_IDLE_AFTER_MS = 5 * 60 * 1000
+const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Stop', 'SubagentStop']
 const DEFAULT_CODEX_COMMANDS = {
   running: '{"cmd":"flow","brightness":60,"speed":100}',
   complete: '{"cmd":"solid","r":0,"g":255,"b":90,"brightness":40,"blink_ms":250}',
@@ -255,17 +254,7 @@ async function readLastHookState() {
   try {
     const snapshot = JSON.parse(await fs.readFile(hookStatePath(), 'utf8'))
     if (snapshot.schema_version !== HOOK_STATE_VERSION) return null
-    const updatedAt = Number(snapshot.updated_at) || Date.now()
-    const age = Date.now() - updatedAt
-    const idle = (snapshot.aggregate_state === 'complete' && age >= COMPLETE_DISPLAY_MS)
-      || (snapshot.aggregate_state === 'running' && age >= RUNNING_IDLE_AFTER_MS)
-    const idleAt = updatedAt + (snapshot.aggregate_state === 'complete' ? COMPLETE_DISPLAY_MS : RUNNING_IDLE_AFTER_MS)
-    return {
-      kind: idle ? 'idle' : (snapshot.aggregate_state || 'off'),
-      payload: snapshot.last_payload || {},
-      eventName: idle ? 'IdleTimeout' : (snapshot.last_event || ''),
-      receivedAt: new Date(idle ? idleAt : updatedAt).toISOString(),
-    }
+    return resolveTimedCodexState(snapshot)
   } catch { return null }
 }
 

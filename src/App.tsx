@@ -39,7 +39,7 @@ const DEFAULT_CODEX_MAPPING: CodexMapping = {
   confirmation: { label: '待确认', description: '需要用户输入、授权、选择或确认', command: '{"cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":900}' },
   warning: { label: '警告', description: '出现异常，但任务仍可能继续', command: '{"cmd":"solid","r":255,"g":150,"b":0,"brightness":40,"blink_ms":250}' },
   blocked: { label: '已阻塞', description: '任务出错且无法继续，需要人工处理', command: '{"cmd":"solid","r":255,"g":20,"b":20,"brightness":40,"blink_ms":0}' },
-  off: { label: 'Codex 已关闭', description: 'Codex 会话正常结束', command: '{"cmd":"off"}' },
+  off: { label: '闲置', description: '空闲后连续 5 分钟没有活动', command: '{"cmd":"off"}' },
 }
 
 const TRAFFIC_CODEX_MAPPING: CodexMapping = {
@@ -50,7 +50,7 @@ const TRAFFIC_CODEX_MAPPING: CodexMapping = {
   confirmation: { label: '待确认', description: '需要用户输入、授权、选择或确认', command: '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"effect":"breathe","period_ms":1800}' },
   warning: { label: '警告', description: '出现异常，但任务仍可能继续', command: '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":250}' },
   blocked: { label: '已阻塞', description: '任务出错且无法继续，需要人工处理', command: '{"output":"TRAFFIC_LIGHT","light":["RED"],"blink_ms":0}' },
-  off: { label: 'Codex 已关闭', description: 'Codex 会话正常结束', command: '{"output":"TRAFFIC_LIGHT","light":[]}' },
+  off: { label: '闲置', description: '空闲后连续 5 分钟没有活动', command: '{"output":"TRAFFIC_LIGHT","light":[]}' },
 }
 
 const ALL_CODEX_MAPPING: CodexMapping = {
@@ -61,7 +61,7 @@ const ALL_CODEX_MAPPING: CodexMapping = {
   confirmation: { label: '待确认', description: '需要用户输入、授权、选择或确认', command: '[{"output":"8_BIT_RGB","cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":900},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"effect":"breathe","period_ms":1800}]' },
   warning: { label: '警告', description: '出现异常，但任务仍可能继续', command: '[{"output":"8_BIT_RGB","cmd":"solid","r":255,"g":150,"b":0,"brightness":40,"blink_ms":250},{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":250}]' },
   blocked: { label: '已阻塞', description: '任务出错且无法继续，需要人工处理', command: '[{"output":"8_BIT_RGB","cmd":"solid","r":255,"g":20,"b":20,"brightness":40,"blink_ms":0},{"output":"TRAFFIC_LIGHT","light":["RED"],"blink_ms":0}]' },
-  off: { label: 'Codex 已关闭', description: 'Codex 会话正常结束', command: '[{"output":"8_BIT_RGB","cmd":"off"},{"output":"TRAFFIC_LIGHT","light":[]}]' },
+  off: { label: '闲置', description: '空闲后连续 5 分钟没有活动', command: '[{"output":"8_BIT_RGB","cmd":"off"},{"output":"TRAFFIC_LIGHT","light":[]}]' },
 }
 
 type Copy = (typeof translations)[AppLocale]
