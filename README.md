@@ -2,9 +2,9 @@
 
 The cross-platform desktop app for AI ESP LIGHT CONTROL, built with Electron, React, and TypeScript. It manages and manually controls ESP BLE lights, and it can translate Codex lifecycle events—running, complete, waiting for input, and more—into physical light signals.
 
-Use it with the companion [ESP32-C3 Firmware](https://github.com/easyreactuse/esp32s3_rgb_flow).
+Use it with the companion [ESP32-C3 Firmware](https://github.com/easyreactuse/ai-esp-light-control-firmware).
 
-> [ESP32-C3 Firmware](https://github.com/easyreactuse/esp32s3_rgb_flow) · [Complete BLE JSON protocol](https://github.com/easyreactuse/esp32s3_rgb_flow/blob/main/BLE_COMMANDS.md)
+> [ESP32-C3 Firmware](https://github.com/easyreactuse/ai-esp-light-control-firmware) · [Complete BLE JSON protocol](https://github.com/easyreactuse/ai-esp-light-control-firmware/blob/main/BLE_COMMANDS.md)
 
 ## Features
 
@@ -23,15 +23,15 @@ Use it with the companion [ESP32-C3 Firmware](https://github.com/easyreactuse/es
 Requirements: Node.js 20 or later and an enabled Bluetooth adapter.
 
 ```bash
-git clone https://github.com/easyreactuse/ble-light-desktop.git
-cd ble-light-desktop
+git clone https://github.com/easyreactuse/ai-esp-light-control-desktop.git
+cd ai-esp-light-control-desktop
 npm install
 npm run dev
 ```
 
 macOS, Windows, or Linux may request Bluetooth permission on first use. Linux also requires BlueZ and an available D-Bus Bluetooth service.
 
-Before connecting, flash the [companion firmware](https://github.com/easyreactuse/esp32s3_rgb_flow) to an ESP32-C3. Then open Devices in the app and connect to the device advertised as `ESP-TRAFFIC-LIGHT`.
+Before connecting, flash the [companion firmware](https://github.com/easyreactuse/ai-esp-light-control-firmware) to an ESP32-C3. Then open Devices in the app and connect to the device advertised as `ESP-TRAFFIC-LIGHT`.
 
 ## Language
 
@@ -92,11 +92,11 @@ Installers are written to `release/`. Build each operating-system package on its
 | Characteristic UUID | `7b9a0002-6d4f-4f4b-9f2a-1c5e7a3d1000` |
 | Payload | UTF-8 JSON, up to 255 bytes |
 
-See the Firmware repository's [BLE_COMMANDS.md](https://github.com/easyreactuse/esp32s3_rgb_flow/blob/main/BLE_COMMANDS.md) for the complete protocol, parameter ranges, and response format.
+See the Firmware repository's [BLE_COMMANDS.md](https://github.com/easyreactuse/ai-esp-light-control-firmware/blob/main/BLE_COMMANDS.md) for the complete protocol, parameter ranges, and response format.
 
 ## Project relationship
 
 | Project | Purpose |
 |---|---|
-| [**AI ESP LIGHT CONTROL · Firmware**](https://github.com/easyreactuse/esp32s3_rgb_flow) | ESP32-C3 firmware that drives the RGB board and traffic lights and implements the BLE JSON protocol |
+| [**AI ESP LIGHT CONTROL · Firmware**](https://github.com/easyreactuse/ai-esp-light-control-firmware) | ESP32-C3 firmware that drives the RGB board and traffic lights and implements the BLE JSON protocol |
 | **AI ESP LIGHT CONTROL · Desktop** (this repository) | BLE device management, manual controls, and Codex Hooks automation |
