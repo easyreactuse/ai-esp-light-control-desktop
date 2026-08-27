@@ -1,0 +1,40 @@
+.settings-page { display: grid; gap: 16px; max-width: 940px; }
+.settings-hero { display: flex; align-items: center; gap: 18px; min-height: 132px; padding: 26px 28px; border: 1px solid #272e46; border-radius: 18px; background: radial-gradient(circle at 10% 30%, #ff7a1a1c, transparent 30%), linear-gradient(120deg, #121827, #0e1421); }
+.settings-hero-icon { flex: 0 0 auto; width: 52px; height: 52px; display: grid; place-items: center; color: #141821; border-radius: 15px; background: linear-gradient(145deg, #ffb45d, #ff7219); box-shadow: 0 10px 28px #ff791a32; }
+.settings-hero-icon svg { width: 27px; height: 27px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.settings-hero h2 { font-size: 23px; }
+.settings-hero p { color: #8792a6; font-size: 12px; line-height: 1.7; margin-top: 8px; }
+.settings-card { padding: 22px 24px; border: 1px solid #222d42; border-radius: 15px; background: #0f1624; }
+.settings-card-heading { display: flex; align-items: center; justify-content: space-between; padding-bottom: 17px; }
+.settings-card-heading h2 { font-size: 19px; }
+.setting-row { min-height: 74px; display: flex; align-items: center; justify-content: space-between; gap: 24px; border-top: 1px solid #1f293b; }
+.setting-row strong { display: block; font-size: 13px; }
+.setting-row p { color: #758196; font-size: 10px; line-height: 1.5; margin-top: 5px; }
+.setting-row .switch-label { flex: 0 0 auto; }
+.update-badge { padding: 6px 9px; color: #8894a8; border: 1px solid #2b3549; border-radius: 999px; background: #151d2b; font-size: 9px; }
+.update-badge.status-up-to-date, .update-badge.status-downloaded { color: #6fdaa0; border-color: #29513b; background: #14271e; }
+.update-badge.status-available { color: #ffb274; border-color: #59371f; background: #2a1d14; }
+.update-summary { display: flex; align-items: center; justify-content: space-between; gap: 24px; border-top: 1px solid #1f293b; padding-top: 19px; }
+.update-summary small, .update-summary strong, .update-summary p { display: block; }
+.update-summary small { color: #6f7b8f; font-size: 9px; }
+.update-summary strong { font-size: 24px; margin: 3px 0 5px; }
+.update-summary p, .update-note { color: #6f7b8f; font-size: 10px; }
+.update-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px; }
+.update-progress { margin-top: 18px; }
+.update-progress > div { display: flex; justify-content: space-between; color: #8792a6; font-size: 10px; margin-bottom: 8px; }
+.update-progress progress { width: 100%; height: 5px; border: 0; border-radius: 10px; overflow: hidden; background: #293247; }
+.update-progress progress::-webkit-progress-bar { background: #293247; }
+.update-progress progress::-webkit-progress-value { background: linear-gradient(90deg, #ff7a1a, #ffad61); }
+.update-error { color: #ff8580; font-size: 10px; margin-top: 16px; }
+.update-note { margin-top: 16px; }
+.release-notes { margin-top: 17px; padding-top: 14px; border-top: 1px solid #1f293b; color: #8d98aa; font-size: 10px; }
+.release-notes summary { color: #c4ccd9; cursor: pointer; }
+.release-notes p { white-space: pre-wrap; line-height: 1.65; margin-top: 10px; }
+.update-modal-backdrop { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; padding: 24px; background: #050810b8; backdrop-filter: blur(8px); }
+.update-modal { width: min(440px, 100%); padding: 28px; border: 1px solid #343d52; border-radius: 18px; background: radial-gradient(circle at 84% 4%, #ff7a1a1f, transparent 32%), #111827; box-shadow: 0 28px 80px #0009; }
+.update-modal-icon { width: 46px; height: 46px; display: grid; place-items: center; margin-bottom: 19px; border-radius: 14px; color: #fff; background: linear-gradient(145deg, #ff9b4d, #eb6412); font-size: 24px; font-weight: 700; }
+.update-modal h2 { font-size: 22px; }
+.update-modal > p { color: #919bad; font-size: 12px; line-height: 1.65; margin-top: 9px; }
+.modal-release-notes { max-height: 140px; overflow: auto; margin-top: 16px; padding: 13px; color: #8e99ac; white-space: pre-wrap; font-size: 10px; line-height: 1.6; border: 1px solid #252f43; border-radius: 9px; background: #0b111c; }
+.update-modal-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 22px; }
+@media (max-width: 760px) { .settings-hero, .update-summary { align-items: flex-start; flex-direction: column; } .update-actions { justify-content: flex-start; } .setting-row { padding: 12px 0; } }

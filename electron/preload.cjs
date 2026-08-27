@@ -31,3 +31,16 @@ contextBridge.exposeInMainWorld('codexIntegration', {
     return () => ipcRenderer.removeListener('codex:status', handler)
   },
 })
+
+contextBridge.exposeInMainWorld('desktopApp', {
+  getSettings: () => ipcRenderer.invoke('app:settings'),
+  updateSettings: (settings) => ipcRenderer.invoke('app:update-settings', settings),
+  checkForUpdates: () => ipcRenderer.invoke('app:check-updates'),
+  downloadUpdate: () => ipcRenderer.invoke('app:download-update'),
+  installUpdate: () => ipcRenderer.invoke('app:install-update'),
+  onUpdateStatus: (listener) => {
+    const handler = (_event, status) => listener(status)
+    ipcRenderer.on('app:update-status', handler)
+    return () => ipcRenderer.removeListener('app:update-status', handler)
+  },
+})

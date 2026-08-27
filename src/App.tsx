@@ -4,7 +4,7 @@ import { LANGUAGE_STORAGE_KEY, resolveLocale, translations, type AppLocale, type
 import './flow.css'
 import './i18n.css'
 
-type Page = 'devices' | 'control' | 'codex'
+type Page = 'devices' | 'control' | 'codex' | 'settings'
 type ControlOutput = 'rgb' | 'traffic'
 type TrafficLight = 'RED' | 'YELLOW' | 'GREEN'
 type TrafficEffect = 'steady' | 'blink' | 'breathe'
@@ -108,13 +108,14 @@ function validateProtocolCommand(command: string, text: Copy) {
   }
 }
 
-const Icon = ({ name }: { name: 'device' | 'control' | 'bluetooth' | 'spark' | 'codex' }) => {
+const Icon = ({ name }: { name: 'device' | 'control' | 'bluetooth' | 'spark' | 'codex' | 'settings' }) => {
   const paths = {
     device: <><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 7h8M9 17h6"/></>,
     control: <><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></>,
     bluetooth: <path d="m12 3 5 4.5-5 4.5 5 4.5-5 4.5V3ZM7 7l10 9.5M7 17l10-9.5"/>,
     spark: <path d="m12 3 1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3Zm6 11 .8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14Z"/>,
     codex: <><path d="M8.5 3.5h7l3.5 6v5l-3.5 6h-7l-3.5-6v-5l3.5-6Z"/><path d="m9 9 3-2 3 2v6l-3 2-3-2V9Z"/></>,
+    settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.09A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.09A1.7 1.7 0 0 0 4.6 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.09A1.7 1.7 0 0 0 15.5 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.14.38.36.72.66 1 .3.27.68.41 1.08.4H21v4h-.09A1.7 1.7 0 0 0 19.4 15Z"/></>,
   }
   return <svg viewBox="0 0 24 24" aria-hidden="true">{paths[name]}</svg>
 }
@@ -190,7 +191,7 @@ export default function App() {
       const legacyAllPreset = saved.running?.command === LEGACY_ALL_RUNNING_COMMAND
         || saved.running?.command === LEGACY_CURRENT_ALL_RUNNING_COMMAND
         || saved.running?.command === LEGACY_CURRENT_ALL_GREEN_RUNNING_COMMAND
-      const base = legacyTrafficPreset ? TRAFFIC_CODEX_MAPPING : legacyAllPreset ? ALL_CODEX_MAPPING : DEFAULT_CODEX_MAPPING
+      const base = legacyAllPreset ? ALL_CODEX_MAPPING : TRAFFIC_CODEX_MAPPING
       const mapping = Object.fromEntries(CODEX_STATES.map((state) => [state, saved[state] || base[state]])) as CodexMapping
       if (legacyTrafficPreset || legacyAllPreset) {
         mapping.running = base.running
@@ -217,15 +218,22 @@ export default function App() {
       }
       return mapping
     }
-    catch { return DEFAULT_CODEX_MAPPING }
+    catch { return TRAFFIC_CODEX_MAPPING }
   })
   const [automationEnabled, setAutomationEnabled] = useState(() => {
     try { return JSON.parse(localStorage.getItem(CODEX_SETTINGS_KEY) || '{}').enabled ?? true }
     catch { return true }
   })
+  const [syncStatusBar, setSyncStatusBar] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(CODEX_SETTINGS_KEY) || '{}').syncStatusBar ?? true }
+    catch { return true }
+  })
   const [integration, setIntegration] = useState<{ installed: boolean; upgraded?: boolean; path: string; logPath: string } | null>(null)
   const [codexState, setCodexState] = useState<CodexState>('off')
   const [lastCodexEvent, setLastCodexEvent] = useState<{ receivedAt: string; kind: CodexState } | null>(null)
+  const [appSettings, setAppSettings] = useState<DesktopAppSettings | null>(null)
+  const [updateState, setUpdateState] = useState<AppUpdateStatus>({ status: 'idle', currentVersion: '0.0.0' })
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState('')
   const lastHookStateLoaded = useRef(false)
   const commandInFlight = useRef(false)
 
@@ -256,14 +264,15 @@ export default function App() {
   }, [locale, text])
 
   useEffect(() => {
-    localStorage.setItem(CODEX_SETTINGS_KEY, JSON.stringify({ enabled: automationEnabled, mapping: codexMapping }))
+    localStorage.setItem(CODEX_SETTINGS_KEY, JSON.stringify({ enabled: automationEnabled, syncStatusBar, mapping: codexMapping }))
     window.codexIntegration.configure({
       enabled: automationEnabled,
+      syncStatusBar,
       mapping: codexMapping,
       lastCommand: localStorage.getItem(LAST_COMMAND_KEY),
       lastCommandOwner: readLastCommandOwner(),
     }).catch((error) => setNotice(`${text.syncCodexFailed}: ${friendlyError(error, locale, text)}`))
-  }, [automationEnabled, codexMapping, locale, text])
+  }, [automationEnabled, syncStatusBar, codexMapping, locale, text])
 
   useEffect(() => {
     window.codexIntegration.getStatus().then((status) => {
@@ -284,6 +293,14 @@ export default function App() {
     }
     return window.codexIntegration.onStatus(handleStatus)
   }, [])
+
+  useEffect(() => {
+    window.desktopApp.getSettings().then((settings) => {
+      setAppSettings(settings)
+      setUpdateState(settings.updateState)
+    }).catch((error) => setNotice(friendlyError(error, locale, text)))
+    return window.desktopApp.onUpdateStatus(setUpdateState)
+  }, [locale, text])
 
   const jsonState = useMemo(() => {
     return validateProtocolCommand(customJson, text)
@@ -373,6 +390,30 @@ export default function App() {
     return validateProtocolCommand(command, text).valid
   }
 
+  async function updateAppSetting(settings: Partial<Pick<DesktopAppSettings, 'launchAtLogin' | 'autoCheckUpdates'>>) {
+    try {
+      const saved = await window.desktopApp.updateSettings(settings)
+      setAppSettings((previous) => previous ? { ...previous, ...saved } : previous)
+    } catch (error) {
+      setNotice(friendlyError(error, locale, text))
+    }
+  }
+
+  async function checkForUpdates() {
+    try { setUpdateState(await window.desktopApp.checkForUpdates()) }
+    catch (error) { setNotice(friendlyError(error, locale, text)) }
+  }
+
+  async function downloadUpdate() {
+    try { setUpdateState(await window.desktopApp.downloadUpdate()) }
+    catch (error) { setNotice(friendlyError(error, locale, text)) }
+  }
+
+  async function installUpdate() {
+    try { await window.desktopApp.installUpdate() }
+    catch (error) { setNotice(friendlyError(error, locale, text)) }
+  }
+
   const solidCommand = () => send({ cmd: 'solid', ...parseColor(color), brightness, blink_ms: blinkMs })
   const toggleTrafficLight = (light: TrafficLight) => {
     setTrafficLights((previous) => previous.includes(light) ? previous.filter((item) => item !== light) : [...previous, light])
@@ -401,6 +442,7 @@ export default function App() {
           <button className={page === 'devices' ? 'active' : ''} onClick={() => setPage('devices')}><Icon name="device" /><span>{text.deviceManagement}</span></button>
           <button className={page === 'control' ? 'active' : ''} onClick={() => setPage('control')}><Icon name="control" /><span>{text.lightControl}</span></button>
           <button className={page === 'codex' ? 'active' : ''} onClick={() => setPage('codex')}><Icon name="codex" /><span>{text.codexAutomation}</span></button>
+          <button className={page === 'settings' ? 'active' : ''} onClick={() => setPage('settings')}><Icon name="settings" /><span>{text.basicSettings}</span></button>
         </nav>
         <div className="sidebar-status">
           <span className={`status-dot ${connected ? 'online' : ''}`} />
@@ -410,7 +452,7 @@ export default function App() {
 
       <main>
         <header>
-          <div><p className="eyebrow">ESP32 · BLUETOOTH LOW ENERGY</p><h1>{page === 'devices' ? text.deviceManagement : page === 'control' ? text.deviceConsole : text.codexStatusAutomation}</h1></div>
+          <div><p className="eyebrow">ESP32 · BLUETOOTH LOW ENERGY</p><h1>{page === 'devices' ? text.deviceManagement : page === 'control' ? text.deviceConsole : page === 'codex' ? text.codexStatusAutomation : text.basicSettings}</h1></div>
           <div className="header-actions">
             <label className="language-select"><span>{text.language}</span><select aria-label={text.language} value={languagePreference} onChange={(event) => setLanguagePreference(event.target.value as LanguagePreference)}><option value="system">{text.systemLanguage}</option><option value="zh-CN">{text.simplifiedChinese}</option><option value="en">{text.english}</option></select></label>
             <div className={`connection-pill ${connected ? 'connected' : ''}`}><span /><span>{connected ? savedDevice?.name : text.waitingForDevice}</span></div>
@@ -521,7 +563,7 @@ export default function App() {
               {logs.length === 0 ? <div className="empty-log">{text.emptyLog}</div> : <div className="log-list">{logs.map((log, index) => <div className="log-row" key={`${log.time}-${index}`}><time>{log.time}</time><code>{log.command}</code><span className={log.ok ? 'log-ok' : 'log-error'}>{log.response}</span></div>)}</div>}
             </article>
           </section>
-        ) : (
+        ) : page === 'codex' ? (
           <section className="codex-page">
             <div className="codex-hero">
               <div>
@@ -542,6 +584,7 @@ export default function App() {
               </div>
               <div className="integration-actions">
                 <label className="switch-label"><span>{text.autoSend}</span><input type="checkbox" checked={automationEnabled} onChange={(event) => setAutomationEnabled(event.target.checked)} /><i /></label>
+                <label className="switch-label"><span>{text.syncStatusBar}</span><input type="checkbox" checked={syncStatusBar} onChange={(event) => setSyncStatusBar(event.target.checked)} /><i /></label>
                 <button className={integration?.installed ? 'ghost' : 'primary'} disabled={busy || !integration} onClick={toggleCodexIntegration}>{integration?.installed ? text.uninstall : text.install}</button>
               </div>
             </div>
@@ -566,8 +609,61 @@ export default function App() {
               <div className="detection-note"><strong>{text.shutdownNote}</strong><span>{text.shutdownHelp}</span></div>
             </article>
           </section>
+        ) : (
+          <section className="settings-page">
+            <div className="settings-hero">
+              <span className="settings-hero-icon"><Icon name="settings" /></span>
+              <div><span className="section-tag">APPLICATION SETTINGS</span><h2>{text.settingsHero}</h2><p>{text.settingsHeroHelp}</p></div>
+            </div>
+
+            <article className="settings-card">
+              <div className="settings-card-heading"><div><span className="section-tag">GENERAL</span><h2>{text.generalSettings}</h2></div></div>
+              <div className="setting-row">
+                <div><strong>{text.launchAtLogin}</strong><p>{appSettings?.launchAtLoginSupported === false ? text.launchAtLoginUnsupported : text.launchAtLoginHelp}</p></div>
+                <label className="switch-label"><input type="checkbox" disabled={!appSettings?.launchAtLoginSupported} checked={appSettings?.launchAtLogin ?? false} onChange={(event) => void updateAppSetting({ launchAtLogin: event.target.checked })} /><i /></label>
+              </div>
+              <div className="setting-row">
+                <div><strong>{text.autoCheckUpdates}</strong><p>{text.autoCheckUpdatesHelp}</p></div>
+                <label className="switch-label"><input type="checkbox" checked={appSettings?.autoCheckUpdates ?? true} onChange={(event) => void updateAppSetting({ autoCheckUpdates: event.target.checked })} /><i /></label>
+              </div>
+            </article>
+
+            <article className="settings-card update-card">
+              <div className="settings-card-heading"><div><span className="section-tag">SOFTWARE UPDATE</span><h2>{text.softwareUpdate}</h2></div><span className={`update-badge status-${updateState.status}`}>{updateState.status === 'up-to-date' ? text.latestVersion : updateState.status === 'available' ? text.newVersion : updateState.status === 'downloaded' ? text.readyToInstall : `v${appSettings?.version || updateState.currentVersion}`}</span></div>
+              <div className="update-summary">
+                <div><small>{text.currentVersion}</small><strong>v{appSettings?.version || updateState.currentVersion}</strong><p>{text.githubReleaseSource}</p></div>
+                <div className="update-actions">
+                  {updateState.status === 'available' && <button className="primary" onClick={() => void downloadUpdate()}>{text.downloadUpdate}</button>}
+                  {updateState.status === 'downloaded' && <button className="primary" onClick={() => void installUpdate()}>{text.restartAndInstall}</button>}
+                  <button className="ghost" disabled={updateState.status === 'checking' || updateState.status === 'downloading'} onClick={() => void checkForUpdates()}>{updateState.status === 'checking' ? text.checkingUpdates : text.checkNow}</button>
+                </div>
+              </div>
+              {updateState.status === 'downloading' && <div className="update-progress"><div><span>{text.downloadingUpdate}</span><b>{updateState.percent ?? 0}%</b></div><progress max="100" value={updateState.percent ?? 0} /></div>}
+              {updateState.status === 'error' && <p className="update-error">{text.updateFailed}: {updateState.message}</p>}
+              {updateState.status === 'unsupported' && <p className="update-note">{text.devUpdateUnavailable}</p>}
+              {updateState.releaseNotes && <details className="release-notes"><summary>{text.releaseNotes}</summary><p>{updateState.releaseNotes}</p></details>}
+            </article>
+          </section>
         )}
       </main>
+
+      {(updateState.status === 'available' || updateState.status === 'downloading' || updateState.status === 'downloaded') && updateState.version !== dismissedUpdateVersion && (
+        <div className="update-modal-backdrop" role="presentation">
+          <section className="update-modal" role="dialog" aria-modal="true" aria-labelledby="update-dialog-title">
+            <span className="update-modal-icon">↑</span>
+            <span className="section-tag">SOFTWARE UPDATE</span>
+            <h2 id="update-dialog-title">{updateState.status === 'downloaded' ? text.updateReadyTitle : text.updateAvailableTitle}</h2>
+            <p>{updateState.status === 'downloaded' ? text.updateReadyHelp : `${text.updateAvailableHelp} v${updateState.version}`}</p>
+            {updateState.releaseNotes && <div className="modal-release-notes">{updateState.releaseNotes}</div>}
+            {updateState.status === 'downloading' && <div className="update-progress"><div><span>{text.downloadingUpdate}</span><b>{updateState.percent ?? 0}%</b></div><progress max="100" value={updateState.percent ?? 0} /></div>}
+            <div className="update-modal-actions">
+              {updateState.status !== 'downloading' && <button className="ghost" onClick={() => setDismissedUpdateVersion(updateState.version || 'unknown')}>{text.later}</button>}
+              {updateState.status === 'available' && <button className="primary" onClick={() => void downloadUpdate()}>{text.downloadUpdate}</button>}
+              {updateState.status === 'downloaded' && <button className="primary" onClick={() => void installUpdate()}>{text.restartAndInstall}</button>}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   )
 }

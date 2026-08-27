@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: desktop-package-${{ github.ref }}
@@ -67,6 +69,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     steps:
       - name: Check out repository
@@ -82,7 +85,12 @@ jobs:
         run: npm ci
 
       - name: Package application
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: npm run dist:${{ matrix.target }}
+
+      - name: Package and publish GitHub Release
+        if: ${{ startsWith(github.ref, 'refs/tags/') }}
+        run: npm run build && npx electron-builder --${{ matrix.target }} --publish always
 
       - name: Upload ${{ matrix.label }} packages
         uses: actions/upload-artifact@v7

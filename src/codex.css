@@ -24,8 +24,8 @@
 .integration-main strong, .integration-main p, .integration-main code { display: block; }
 .integration-main p { color: #7b879b; font-size: 10px; margin: 4px 0; }
 .integration-main code { color: #566378; font-size: 9px; }
-.integration-actions { display: flex; align-items: center; gap: 18px; }
-.switch-label { display: flex; align-items: center; gap: 9px; color: #929db0; font-size: 10px; cursor: pointer; }
+.integration-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 14px 18px; }
+.switch-label { display: flex; align-items: center; gap: 9px; color: #929db0; font-size: 10px; white-space: nowrap; cursor: pointer; }
 .switch-label input { position: absolute; opacity: 0; }
 .switch-label i { position: relative; width: 35px; height: 20px; border-radius: 20px; background: #30394c; transition: .2s; }
 .switch-label i::after { content: ""; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; border-radius: 50%; background: #8993a4; transition: .2s; }

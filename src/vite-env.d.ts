@@ -36,6 +36,7 @@ interface CodexIntegrationApi {
   setInstalled(installed: boolean): Promise<{ installed: boolean; path: string; logPath: string }>
   configure(settings: {
     enabled: boolean
+    syncStatusBar: boolean
     mapping: Record<string, { command: string }>
     lastCommand: string | null
     lastCommandOwner: { owner: 'manual' | 'codex'; codexState?: CodexHookStatus['kind'] } | null
@@ -44,3 +45,35 @@ interface CodexIntegrationApi {
 }
 
 interface Window { codexIntegration: CodexIntegrationApi }
+
+type AppUpdateStatus = {
+  status: 'idle' | 'checking' | 'available' | 'up-to-date' | 'downloading' | 'downloaded' | 'error' | 'unsupported'
+  currentVersion: string
+  version?: string
+  releaseName?: string
+  releaseNotes?: string
+  releaseDate?: string
+  percent?: number
+  transferred?: number
+  total?: number
+  message?: string
+}
+
+type DesktopAppSettings = {
+  launchAtLogin: boolean
+  autoCheckUpdates: boolean
+  launchAtLoginSupported: boolean
+  version: string
+  updateState: AppUpdateStatus
+}
+
+interface DesktopAppApi {
+  getSettings(): Promise<DesktopAppSettings>
+  updateSettings(settings: Partial<Pick<DesktopAppSettings, 'launchAtLogin' | 'autoCheckUpdates'>>): Promise<Pick<DesktopAppSettings, 'launchAtLogin' | 'autoCheckUpdates'>>
+  checkForUpdates(): Promise<AppUpdateStatus>
+  downloadUpdate(): Promise<AppUpdateStatus>
+  installUpdate(): Promise<{ ok: boolean }>
+  onUpdateStatus(listener: (status: AppUpdateStatus) => void): () => void
+}
+
+interface Window { desktopApp: DesktopAppApi }

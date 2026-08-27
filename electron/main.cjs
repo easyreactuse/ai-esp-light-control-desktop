@@ -1,10 +1,15 @@
-const { app, BrowserWindow, ipcMain, nativeImage, powerMonitor } = require('electron/main')
+const { app, BrowserWindow, ipcMain, Menu, nativeImage, powerMonitor, Tray } = require('electron/main')
 const path = require('node:path')
 const fs = require('node:fs/promises')
+const { autoUpdater } = require('electron-updater')
 const { NativeBleController } = require('./native-ble.cjs')
 const { resolveTimedCodexState } = require('./codex-state.cjs')
+const { STATUS_TRAY_STYLE, createStatusDotPng } = require('./status-tray.cjs')
 
 let mainWindow = null
+let statusTray = null
+let statusTrayBlinkTimer = null
+let currentCodexState = 'off'
 let ble = null
 let hookPollTimer = null
 let lastHookStateKey = ''
@@ -14,9 +19,85 @@ let lastCommand = '{"cmd":"off"}'
 let lastCommandOwner = null
 let loadedPersistedCodexSettings = false
 let bleCommandQueue = Promise.resolve()
+let appSettings = { launchAtLogin: false, autoCheckUpdates: true }
+let updateState = { status: 'idle', currentVersion: app.getVersion() }
+let updateCheckPromise = null
 
 function handleSystemResume() {
   ble?.resume().catch(() => {})
+}
+
+function appSettingsPath() {
+  return path.join(app.getPath('userData'), 'app-settings.json')
+}
+
+async function loadAppSettings() {
+  try {
+    const saved = JSON.parse(await fs.readFile(appSettingsPath(), 'utf8'))
+    appSettings = {
+      launchAtLogin: saved.launchAtLogin === true,
+      autoCheckUpdates: saved.autoCheckUpdates !== false,
+    }
+  } catch {
+    appSettings = { launchAtLogin: false, autoCheckUpdates: true }
+  }
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    const actual = app.getLoginItemSettings().openAtLogin
+    appSettings.launchAtLogin = actual
+  }
+}
+
+async function saveAppSettings() {
+  await fs.mkdir(path.dirname(appSettingsPath()), { recursive: true })
+  await fs.writeFile(appSettingsPath(), `${JSON.stringify(appSettings, null, 2)}\n`, 'utf8')
+}
+
+function publicUpdateInfo(info) {
+  if (!info) return {}
+  const notes = Array.isArray(info.releaseNotes)
+    ? info.releaseNotes.map((item) => item.note || '').filter(Boolean).join('\n\n')
+    : typeof info.releaseNotes === 'string' ? info.releaseNotes : ''
+  return {
+    version: info.version,
+    releaseName: typeof info.releaseName === 'string' ? info.releaseName : '',
+    releaseNotes: notes,
+    releaseDate: info.releaseDate,
+  }
+}
+
+function publishUpdateState(status, details = {}) {
+  updateState = { status, currentVersion: app.getVersion(), ...details }
+  mainWindow?.webContents.send('app:update-status', updateState)
+  return updateState
+}
+
+function configureUpdater() {
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.on('checking-for-update', () => publishUpdateState('checking'))
+  autoUpdater.on('update-available', (info) => publishUpdateState('available', publicUpdateInfo(info)))
+  autoUpdater.on('update-not-available', (info) => publishUpdateState('up-to-date', publicUpdateInfo(info)))
+  autoUpdater.on('download-progress', (progress) => publishUpdateState('downloading', {
+    percent: Math.round(progress.percent),
+    transferred: progress.transferred,
+    total: progress.total,
+    version: updateState.version,
+    releaseName: updateState.releaseName,
+    releaseNotes: updateState.releaseNotes,
+    releaseDate: updateState.releaseDate,
+  }))
+  autoUpdater.on('update-downloaded', (info) => publishUpdateState('downloaded', publicUpdateInfo(info)))
+  autoUpdater.on('error', (error) => publishUpdateState('error', { message: error?.message || String(error) }))
+}
+
+async function checkForAppUpdates() {
+  if (!app.isPackaged) return publishUpdateState('unsupported', { message: 'Updates are only available in packaged builds.' })
+  if (updateCheckPromise) return updateCheckPromise
+  updateCheckPromise = autoUpdater.checkForUpdates()
+    .then(() => updateState)
+    .catch((error) => publishUpdateState('error', { message: error?.message || String(error) }))
+    .finally(() => { updateCheckPromise = null })
+  return updateCheckPromise
 }
 
 const HOOK_MARKER = 'codex-light-hook'
@@ -24,14 +105,14 @@ const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V11'
 const HOOK_STATE_VERSION = 8
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Stop', 'SubagentStop']
 const DEFAULT_CODEX_COMMANDS = {
-  running: '{"cmd":"flow","brightness":60,"speed":100}',
-  complete: '{"cmd":"solid","r":0,"g":255,"b":90,"brightness":40,"blink_ms":250}',
-  idle: '{"cmd":"off"}',
-  waiting: '{"cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":0}',
-  confirmation: '{"cmd":"solid","r":255,"g":190,"b":0,"brightness":35,"blink_ms":900}',
-  warning: '{"cmd":"solid","r":255,"g":150,"b":0,"brightness":40,"blink_ms":250}',
-  blocked: '{"cmd":"solid","r":255,"g":20,"b":20,"brightness":40,"blink_ms":0}',
-  off: '{"cmd":"off"}',
+  running: '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"effect":"breathe","period_ms":1800}',
+  complete: '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":250}',
+  idle: '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":0}',
+  waiting: '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":0}',
+  confirmation: '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"effect":"breathe","period_ms":1800}',
+  warning: '{"output":"TRAFFIC_LIGHT","light":["YELLOW"],"blink_ms":250}',
+  blocked: '{"output":"TRAFFIC_LIGHT","light":["RED"],"blink_ms":0}',
+  off: '{"output":"TRAFFIC_LIGHT","light":[]}',
 }
 const TRAFFIC_RUNNING_BREATHE_COMMAND = '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"effect":"breathe","period_ms":1800}'
 const ALL_RUNNING_BREATHE_COMMAND = '[{"output":"8_BIT_RGB","cmd":"flow","brightness":60,"speed":100},{"output":"TRAFFIC_LIGHT","light":["GREEN"],"effect":"breathe","period_ms":1800}]'
@@ -58,7 +139,7 @@ const LEGACY_CONFIRMATION_COMMANDS = new Map([
 ])
 
 function defaultCodexSettings() {
-  return { enabled: true, commands: { ...DEFAULT_CODEX_COMMANDS } }
+  return { enabled: true, syncStatusBar: true, commands: { ...DEFAULT_CODEX_COMMANDS } }
 }
 
 function codexSettingsPath() {
@@ -71,6 +152,7 @@ async function loadCodexSettings() {
     loadedPersistedCodexSettings = true
     codexSettings = {
       enabled: saved.enabled !== false,
+      syncStatusBar: saved.syncStatusBar !== false,
       commands: { ...DEFAULT_CODEX_COMMANDS, ...(saved.commands || {}) },
     }
     for (const kind of ['running', 'complete']) {
@@ -157,6 +239,52 @@ function installedHookPath() {
 
 function applicationIconPath() {
   return path.join(__dirname, '..', 'build', 'icon.png')
+}
+
+function statusTrayImage(kind, lit = true) {
+  return nativeImage.createFromBuffer(createStatusDotPng(kind, lit), { scaleFactor: 2 })
+}
+
+function showMainWindow() {
+  if (!mainWindow) createWindow()
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function ensureStatusTray() {
+  if (statusTray) return
+  statusTray = new Tray(statusTrayImage(currentCodexState))
+  statusTray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Show AI ESP LIGHT CONTROL', click: showMainWindow },
+    { type: 'separator' },
+    { label: 'Quit', click: () => app.quit() },
+  ]))
+  statusTray.on('click', showMainWindow)
+}
+
+function updateStatusTray(kind) {
+  currentCodexState = STATUS_TRAY_STYLE[kind] ? kind : 'off'
+  if (statusTrayBlinkTimer) {
+    clearInterval(statusTrayBlinkTimer)
+    statusTrayBlinkTimer = null
+  }
+  if (!codexSettings?.syncStatusBar) {
+    statusTray?.destroy()
+    statusTray = null
+    return
+  }
+  ensureStatusTray()
+  const style = STATUS_TRAY_STYLE[currentCodexState]
+  let lit = true
+  statusTray.setImage(statusTrayImage(currentCodexState, lit))
+  statusTray.setToolTip(`AI ESP LIGHT CONTROL · Codex: ${style.label}`)
+  if (style.interval) {
+    statusTrayBlinkTimer = setInterval(() => {
+      lit = !lit
+      statusTray?.setImage(statusTrayImage(currentCodexState, lit))
+    }, style.interval)
+  }
 }
 
 function nativeBleDevicePath() {
@@ -266,6 +394,7 @@ async function pollHookState() {
     const key = `${stat.mtimeMs}:${state.kind}`
     if (key === lastHookStateKey) return
     lastHookStateKey = key
+    updateStatusTray(state.kind)
     await applyCodexState(state).catch(() => {})
     mainWindow?.webContents.send('codex:status', state)
   } catch { /* The state file is created by the first Codex event. */ }
@@ -371,7 +500,11 @@ ipcMain.handle('codex:configure', async (event, settings) => {
     const command = settings.mapping?.[kind]?.command
     if (typeof command === 'string') commands[kind] = command
   }
-  codexSettings = { enabled: settings.enabled !== false, commands: { ...DEFAULT_CODEX_COMMANDS, ...commands } }
+  codexSettings = {
+    enabled: settings.enabled !== false,
+    syncStatusBar: settings.syncStatusBar !== false,
+    commands: { ...DEFAULT_CODEX_COMMANDS, ...commands },
+  }
   if (!loadedPersistedCodexSettings) {
     if (typeof settings.lastCommand === 'string') lastCommand = settings.lastCommand
     if (settings.lastCommandOwner?.owner === 'manual' || settings.lastCommandOwner?.owner === 'codex') {
@@ -380,6 +513,61 @@ ipcMain.handle('codex:configure', async (event, settings) => {
     loadedPersistedCodexSettings = true
   }
   await saveCodexSettings()
+  updateStatusTray(currentCodexState)
+  return { ok: true }
+})
+
+ipcMain.handle('app:settings', (event) => {
+  assertRenderer(event)
+  return {
+    ...appSettings,
+    launchAtLoginSupported: process.platform === 'darwin' || process.platform === 'win32',
+    version: app.getVersion(),
+    updateState,
+  }
+})
+
+ipcMain.handle('app:update-settings', async (event, settings) => {
+  assertRenderer(event)
+  if (!settings || typeof settings !== 'object') throw new Error('Invalid settings')
+  if (typeof settings.launchAtLogin === 'boolean' && (process.platform === 'darwin' || process.platform === 'win32')) {
+    app.setLoginItemSettings({ openAtLogin: settings.launchAtLogin })
+    appSettings.launchAtLogin = app.getLoginItemSettings().openAtLogin
+  }
+  if (typeof settings.autoCheckUpdates === 'boolean') appSettings.autoCheckUpdates = settings.autoCheckUpdates
+  await saveAppSettings()
+  return { ...appSettings }
+})
+
+ipcMain.handle('app:check-updates', (event) => {
+  assertRenderer(event)
+  return checkForAppUpdates()
+})
+
+ipcMain.handle('app:download-update', async (event) => {
+  assertRenderer(event)
+  if (updateState.status !== 'available') return updateState
+  const { status: _status, currentVersion: _currentVersion, ...release } = updateState
+  publishUpdateState('downloading', { ...release, percent: 0 })
+  try {
+    await autoUpdater.downloadUpdate()
+  } catch (error) {
+    publishUpdateState('error', { message: error?.message || String(error) })
+  }
+  return updateState
+})
+
+ipcMain.handle('app:install-update', (event) => {
+  assertRenderer(event)
+  if (updateState.status !== 'downloaded') throw new Error('Update is not ready to install')
+  setImmediate(async () => {
+    if (hookPollTimer) clearInterval(hookPollTimer)
+    if (statusTrayBlinkTimer) clearInterval(statusTrayBlinkTimer)
+    powerMonitor.removeListener('resume', handleSystemResume)
+    await Promise.resolve(ble?.shutdown()).catch(() => {})
+    quitInProgress = true
+    autoUpdater.quitAndInstall(false, true)
+  })
   return { ok: true }
 })
 
@@ -389,11 +577,9 @@ app.whenReady().then(async () => {
     app.quit()
     return
   }
-  if (process.platform === 'darwin') {
-    const icon = nativeImage.createFromPath(applicationIconPath())
-    if (!icon.isEmpty()) app.dock.setIcon(icon)
-  }
-  await loadCodexSettings()
+  await Promise.all([loadCodexSettings(), loadAppSettings()])
+  configureUpdater()
+  updateStatusTray(currentCodexState)
   const savedDevice = await loadNativeBleDevice()
   ble = new NativeBleController({
     sendDevices: (devices) => mainWindow?.webContents.send('bluetooth:devices', devices),
@@ -407,6 +593,9 @@ app.whenReady().then(async () => {
   })
   powerMonitor.on('resume', handleSystemResume)
   createWindow()
+  if (appSettings.autoCheckUpdates) {
+    setTimeout(() => { void checkForAppUpdates() }, 3000)
+  }
   if (savedDevice) void ble.reconnect(savedDevice.id).catch(() => {})
   hookPollTimer = setInterval(pollHookState, 100)
   pollHookState()
@@ -416,11 +605,12 @@ app.whenReady().then(async () => {
 })
 
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  if (process.platform !== 'darwin' && !statusTray) app.quit()
 })
 
 app.on('before-quit', (event) => {
   if (hookPollTimer) clearInterval(hookPollTimer)
+  if (statusTrayBlinkTimer) clearInterval(statusTrayBlinkTimer)
   if (quitInProgress) return
 
   event.preventDefault()
