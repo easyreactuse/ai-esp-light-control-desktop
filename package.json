@@ -1,6 +1,6 @@
 {
   "name": "ai-esp-light-control-desktop",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": {
     "name": "easyreactuse",
     "email": "bitpunker@proton.me"
@@ -62,6 +62,8 @@
     "mac": {
       "category": "public.app-category.utilities",
       "icon": "icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
       "extendInfo": {
         "NSBluetoothAlwaysUsageDescription": "用于扫描、绑定并控制您的 ESP 蓝牙灯光设备。"
       },
