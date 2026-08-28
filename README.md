@@ -54,6 +54,8 @@ Hook state is stored in `~/.codex/ble-light-desktop/state.json`, and `hook.log` 
 
 The state file is a transport between short-lived Hook processes and the desktop app, not session history. Each desktop app launch clears tracked tasks and starts from the inactive default state.
 
+Desktop releases stay in draft while GitHub Actions uploads every platform package and update metadata file. The release is published only after all package jobs succeed, so installed apps never discover a partially uploaded release. If a legacy or manually published release is temporarily missing its platform metadata, update checks report no update instead of showing a transient error. GitHub release notes are converted from feed HTML to readable plain text before display.
+
 Default status mapping:
 
 | Codex state | Default light behavior |

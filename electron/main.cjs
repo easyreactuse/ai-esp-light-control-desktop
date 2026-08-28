@@ -5,6 +5,7 @@ const { autoUpdater } = require('electron-updater')
 const { NativeBleController } = require('./native-ble.cjs')
 const { freshCodexSnapshot, resolveTimedCodexState } = require('./codex-state.cjs')
 const { STATUS_TRAY_STYLE, createStatusDotPng } = require('./status-tray.cjs')
+const { isPendingReleaseMetadataError, releaseNotesToPlainText } = require('./update-utils.cjs')
 
 let mainWindow = null
 let statusTray = null
@@ -54,13 +55,10 @@ async function saveAppSettings() {
 
 function publicUpdateInfo(info) {
   if (!info) return {}
-  const notes = Array.isArray(info.releaseNotes)
-    ? info.releaseNotes.map((item) => item.note || '').filter(Boolean).join('\n\n')
-    : typeof info.releaseNotes === 'string' ? info.releaseNotes : ''
   return {
     version: info.version,
     releaseName: typeof info.releaseName === 'string' ? info.releaseName : '',
-    releaseNotes: notes,
+    releaseNotes: releaseNotesToPlainText(info.releaseNotes),
     releaseDate: info.releaseDate,
   }
 }
@@ -87,7 +85,9 @@ function configureUpdater() {
     releaseDate: updateState.releaseDate,
   }))
   autoUpdater.on('update-downloaded', (info) => publishUpdateState('downloaded', publicUpdateInfo(info)))
-  autoUpdater.on('error', (error) => publishUpdateState('error', { message: error?.message || String(error) }))
+  autoUpdater.on('error', (error) => {
+    if (!isPendingReleaseMetadataError(error)) publishUpdateState('error', { message: error?.message || String(error) })
+  })
 }
 
 async function checkForAppUpdates() {
@@ -95,7 +95,9 @@ async function checkForAppUpdates() {
   if (updateCheckPromise) return updateCheckPromise
   updateCheckPromise = autoUpdater.checkForUpdates()
     .then(() => updateState)
-    .catch((error) => publishUpdateState('error', { message: error?.message || String(error) }))
+    .catch((error) => isPendingReleaseMetadataError(error)
+      ? publishUpdateState('up-to-date')
+      : publishUpdateState('error', { message: error?.message || String(error) }))
     .finally(() => { updateCheckPromise = null })
   return updateCheckPromise
 }
