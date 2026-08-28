@@ -3,7 +3,7 @@ const path = require('node:path')
 const fs = require('node:fs/promises')
 const { autoUpdater } = require('electron-updater')
 const { NativeBleController } = require('./native-ble.cjs')
-const { resolveTimedCodexState } = require('./codex-state.cjs')
+const { freshCodexSnapshot, resolveTimedCodexState } = require('./codex-state.cjs')
 const { STATUS_TRAY_STYLE, createStatusDotPng } = require('./status-tray.cjs')
 
 let mainWindow = null
@@ -231,6 +231,15 @@ function hookDataDirectory() {
 
 function hookStatePath() {
   return path.join(hookDataDirectory(), 'state.json')
+}
+
+async function resetHookState() {
+  const statePath = hookStatePath()
+  const temporaryPath = `${statePath}.${process.pid}.tmp`
+  await fs.mkdir(path.dirname(statePath), { recursive: true })
+  await fs.writeFile(temporaryPath, `${JSON.stringify(freshCodexSnapshot(HOOK_STATE_VERSION), null, 2)}\n`, 'utf8')
+  await fs.rename(temporaryPath, statePath)
+  lastHookStateKey = ''
 }
 
 function installedHookPath() {
@@ -578,6 +587,7 @@ app.whenReady().then(async () => {
     return
   }
   await Promise.all([loadCodexSettings(), loadAppSettings()])
+  await resetHookState()
   configureUpdater()
   updateStatusTray(currentCodexState)
   const savedDevice = await loadNativeBleDevice()

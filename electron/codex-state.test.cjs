@@ -4,6 +4,7 @@ const {
   COMPLETE_DISPLAY_MS,
   RUNNING_IDLE_AFTER_MS,
   IDLE_INACTIVE_AFTER_MS,
+  freshCodexSnapshot,
   resolveTimedCodexState,
 } = require('./codex-state.cjs')
 
@@ -17,6 +18,17 @@ function snapshot(aggregateState, updatedAt = start) {
     last_payload: { value: 1 },
   }
 }
+
+test('a new desktop run starts without persisted Codex sessions', () => {
+  assert.deepEqual(freshCodexSnapshot(8, start), {
+    schema_version: 8,
+    aggregate_state: 'off',
+    updated_at: start,
+    last_event: 'AppStart',
+    last_payload: {},
+    tasks: {},
+  })
+})
 
 test('idle becomes inactive after five minutes without activity', () => {
   assert.equal(resolveTimedCodexState(snapshot('idle'), start + IDLE_INACTIVE_AFTER_MS - 1).kind, 'idle')

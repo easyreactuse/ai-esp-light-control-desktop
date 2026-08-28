@@ -2,6 +2,17 @@ const COMPLETE_DISPLAY_MS = 2000
 const RUNNING_IDLE_AFTER_MS = 5 * 60 * 1000
 const IDLE_INACTIVE_AFTER_MS = 5 * 60 * 1000
 
+function freshCodexSnapshot(schemaVersion, now = Date.now()) {
+  return {
+    schema_version: schemaVersion,
+    aggregate_state: 'off',
+    updated_at: now,
+    last_event: 'AppStart',
+    last_payload: {},
+    tasks: {},
+  }
+}
+
 function resolveTimedCodexState(snapshot, now = Date.now()) {
   const updatedAt = Number(snapshot.updated_at) || now
   const age = now - updatedAt
@@ -30,5 +41,6 @@ module.exports = {
   COMPLETE_DISPLAY_MS,
   RUNNING_IDLE_AFTER_MS,
   IDLE_INACTIVE_AFTER_MS,
+  freshCodexSnapshot,
   resolveTimedCodexState,
 }

@@ -52,6 +52,8 @@ Choose the language from the selector in the app header. The preference is saved
 
 Hook state is stored in `~/.codex/ble-light-desktop/state.json`, and `hook.log` is written in the same directory. This legacy data path remains unchanged so existing installations keep their settings after the product rename.
 
+The state file is a transport between short-lived Hook processes and the desktop app, not session history. Each desktop app launch clears tracked tasks and starts from the inactive default state.
+
 Default status mapping:
 
 | Codex state | Default light behavior |
