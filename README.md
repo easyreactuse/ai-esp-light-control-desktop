@@ -56,6 +56,8 @@ The state file is a transport between short-lived Hook processes and the desktop
 
 Desktop releases stay in draft while GitHub Actions uploads every platform package and update metadata file. The release is published only after all package jobs succeed, so installed apps never discover a partially uploaded release. If a legacy or manually published release is temporarily missing its platform metadata, update checks report no update instead of showing a transient error. GitHub release notes are converted from feed HTML to readable plain text before display.
 
+`release-notes.txt` is embedded into each platform update metadata file so clients upgrading from versions without HTML conversion also receive readable plain-text notes. Update this file before tagging each release.
+
 Default status mapping:
 
 | Codex state | Default light behavior |

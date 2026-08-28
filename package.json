@@ -86,6 +86,9 @@
       "icon": "icon.png",
       "syncDesktopName": true
     },
+    "releaseInfo": {
+      "releaseNotesFile": "release-notes.txt"
+    },
     "publish": {
       "provider": "github",
       "owner": "easyreactuse",

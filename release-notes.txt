@@ -1,0 +1,10 @@
+更新修复
+
+- 修复发布附件尚未上传完成时，检查更新显示 latest-mac.yml 等文件 404 的问题。
+- 如果最新 Release 暂时缺少当前平台的更新元数据，显示“已是最新版”；其他真实错误仍正常报告。
+- 将 GitHub Feed 中的 HTML 版本说明安全转换为带段落和项目符号的纯文本。
+
+发布可靠性
+
+- 安装包与更新元数据全部上传到 Draft Release 后才公开新版本。
+- macOS、Windows 和 Linux 构建全部成功后才将 Release 设为 Latest。
