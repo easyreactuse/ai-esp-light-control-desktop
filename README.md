@@ -84,19 +84,19 @@ npm test               # Run Electron background-logic tests
 npm run build          # Type-check and build the renderer
 npm run desktop        # Build and launch the desktop app
 npm run dist           # Package the app for the current operating system
-npm run dist:mac       # Build unsigned macOS DMG and ZIP packages
+npm run dist:mac       # Build ad-hoc signed macOS DMG and ZIP packages
 npm run dist:win       # Build a Windows NSIS installer
 npm run dist:linux     # Build Linux AppImage and DEB packages
 npm run hooks:install  # Install or repair the Codex Hooks integration
 ```
 
-Installers are written to `release/`. Build each operating-system package on its corresponding platform or CI runner. Production distribution for macOS and Windows also requires code signing.
+Installers are written to `release/`. Build each operating-system package on its corresponding platform or CI runner. macOS development packages use an ad-hoc signature with a stable designated requirement so updates remain compatible between releases. Apple Developer ID signing is still recommended for trusted public distribution.
 
 ## Automated packages
 
 Every push to `main` starts the **Package desktop apps** GitHub Actions workflow. It runs the tests and renderer build first, then packages the app independently on GitHub-hosted macOS, Windows, and Linux runners. Successful runs provide DMG/ZIP, EXE, AppImage, and DEB downloads under the workflow run's **Artifacts** section. Artifacts are retained for 14 days. The workflow can also be started manually from the Actions tab.
 
-CI packages are unsigned development builds. Public distribution still requires Apple Developer ID signing and notarization for macOS, and a trusted code-signing certificate for Windows.
+CI packages are development builds. macOS packages use a stable ad-hoc signature: users must approve the first installation manually, but subsequent builds can update in place. This does not provide the publisher identity or notarization guarantees of Apple Developer ID signing. Windows packages remain unsigned unless a trusted code-signing certificate is configured.
 
 ## Firmware protocol
 
