@@ -18,6 +18,26 @@ Use it with the companion [ESP32-C3 Firmware](https://github.com/easyreactuse/ai
 - Keep BLE delivery and Codex automation running in the Electron background process when the control window is closed
 - Simplified Chinese and English interface, following the operating-system language by default with an in-app override
 
+## Screenshots
+
+### Device management
+
+Scan for an ESP light, save the preferred device, and reconnect automatically on the next launch.
+
+![Device management screen](docs/screenshots/devices.png)
+
+### Light control
+
+Control the RGB board or select any combination of traffic lights, then choose steady, blink, or breathe effects and adjust brightness.
+
+![Traffic-light control screen](docs/screenshots/light-control.png)
+
+### Codex automation
+
+Map Codex lifecycle states to independent light commands and monitor the current task status in real time.
+
+![Codex status automation screen](docs/screenshots/codex-automation.png)
+
 ## Quick start
 
 Requirements: Node.js 20 or later and an enabled Bluetooth adapter.
