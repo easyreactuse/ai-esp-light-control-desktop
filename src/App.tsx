@@ -71,10 +71,12 @@ function validateParsedCommand(parsed: unknown, text: Copy): string | null {
   const value = parsed as Record<string, unknown>
   if (value.output === 'TRAFFIC_LIGHT') {
     const validLights = Array.isArray(value.light) && value.light.every((light) => typeof light === 'string' && ['RED', 'YELLOW', 'GREEN'].includes(light))
+    const validBrightness = value.brightness === undefined || (Number.isInteger(value.brightness) && Number(value.brightness) >= 0 && Number(value.brightness) <= 100)
     const validBlink = value.blink_ms === undefined || (Number.isInteger(value.blink_ms) && Number(value.blink_ms) >= 0 && Number(value.blink_ms) <= 60000)
     const validEffect = value.effect === undefined || (typeof value.effect === 'string' && ['steady', 'blink', 'breathe'].includes(value.effect))
     const validPeriod = value.period_ms === undefined || (Number.isInteger(value.period_ms) && Number(value.period_ms) >= 400 && Number(value.period_ms) <= 20000)
     if (!validLights) return text.invalidLights
+    if (!validBrightness) return text.invalidBrightness
     if (!validBlink) return text.invalidBlink
     if (!validEffect) return text.invalidEffect
     if (!validPeriod) return text.invalidPeriod
@@ -178,6 +180,7 @@ export default function App() {
   const [flowBrightness, setFlowBrightness] = useState(25)
   const [flowSpeed, setFlowSpeed] = useState(25)
   const [trafficLights, setTrafficLights] = useState<TrafficLight[]>(['YELLOW'])
+  const [trafficBrightness, setTrafficBrightness] = useState(100)
   const [trafficEffect, setTrafficEffect] = useState<TrafficEffect>('steady')
   const [trafficBlinkMs, setTrafficBlinkMs] = useState(500)
   const [trafficBreathePeriodMs, setTrafficBreathePeriodMs] = useState(1800)
@@ -419,8 +422,8 @@ export default function App() {
     setTrafficLights((previous) => previous.includes(light) ? previous.filter((item) => item !== light) : [...previous, light])
   }
   const sendTrafficLights = () => send(trafficEffect === 'breathe'
-    ? { output: 'TRAFFIC_LIGHT', light: trafficLights, effect: 'breathe', period_ms: trafficBreathePeriodMs }
-    : { output: 'TRAFFIC_LIGHT', light: trafficLights, effect: trafficEffect, blink_ms: trafficEffect === 'blink' ? trafficBlinkMs : 0 })
+    ? { output: 'TRAFFIC_LIGHT', light: trafficLights, brightness: trafficBrightness, effect: 'breathe', period_ms: trafficBreathePeriodMs }
+    : { output: 'TRAFFIC_LIGHT', light: trafficLights, brightness: trafficBrightness, effect: trafficEffect, blink_ms: trafficEffect === 'blink' ? trafficBlinkMs : 0 })
   const stateText: Record<CodexState, { label: string; description: string }> = {
     idle: { label: text.stateIdle, description: text.stateIdleDesc }, running: { label: text.stateRunning, description: text.stateRunningDesc },
     complete: { label: text.stateComplete, description: text.stateCompleteDesc }, waiting: { label: text.stateWaiting, description: text.stateWaitingDesc },
@@ -545,6 +548,7 @@ export default function App() {
                   <div className="traffic-effect-tabs" role="group" aria-label={text.trafficEffects}>
                     {([['steady', text.steady], ['blink', text.blink], ['breathe', text.breathe]] as [TrafficEffect, string][]).map(([effect, label]) => <button key={effect} className={trafficEffect === effect ? 'active' : ''} aria-pressed={trafficEffect === effect} onClick={() => setTrafficEffect(effect)}>{label}</button>)}
                   </div>
+                  <label><span>{text.brightness} <b>{trafficBrightness}%</b></span><input type="range" min="0" max="100" value={trafficBrightness} onChange={(event) => setTrafficBrightness(Number(event.target.value))} /></label>
                   {trafficEffect === 'blink' && <label><span>{text.blinkInterval} <b>{trafficBlinkMs} ms</b></span><input type="range" min="100" max="2000" step="100" value={trafficBlinkMs} onChange={(event) => setTrafficBlinkMs(Number(event.target.value))} /></label>}
                   {trafficEffect === 'breathe' && <label><span>{text.breathePeriod} <b>{(trafficBreathePeriodMs / 1000).toFixed(1)} {text.seconds}</b></span><input type="range" min="400" max="6000" step="100" value={trafficBreathePeriodMs} onChange={(event) => setTrafficBreathePeriodMs(Number(event.target.value))} /></label>}
                   <div className="traffic-actions"><button className="ghost" disabled={!connected || busy} onClick={() => send({ output: 'TRAFFIC_LIGHT', light: [] })}>{text.turnOffAll}</button><button className="primary" disabled={!connected || busy} onClick={sendTrafficLights}>{text.applyTraffic}</button></div>
