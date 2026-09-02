@@ -15,6 +15,12 @@ function runHook(dataDir, eventName, sessionId) {
   return runHookWithPayload(dataDir, eventName, { session_id: sessionId, cwd: '/tmp/workspace' })
 }
 
+function persistentTranscript(dataDir, name = 'rollout.jsonl') {
+  const transcriptPath = path.join(dataDir, name)
+  fs.writeFileSync(transcriptPath, '')
+  return transcriptPath
+}
+
 function runHookWithPayload(dataDir, eventName, payload) {
   const result = spawnSync(process.execPath, [hookPath, eventName], {
     input: JSON.stringify({ hook_event_name: eventName, ...payload }),
@@ -79,7 +85,11 @@ test('opening Codex without a prompt is idle and removes stale running tasks', (
     },
   })}\n`)
 
-  runHook(dataDir, 'SessionStart', 'new-session')
+  runHookWithPayload(dataDir, 'SessionStart', {
+    session_id: 'new-session',
+    cwd: '/tmp/workspace',
+    transcript_path: persistentTranscript(dataDir),
+  })
 
   const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
   assert.equal(state.aggregate_state, 'idle')
@@ -91,11 +101,52 @@ test('opening Codex without a prompt is idle and removes stale running tasks', (
 test('a compact SessionStart keeps an active turn running', () => {
   const dataDir = makeDataDir()
 
-  runHookWithPayload(dataDir, 'SessionStart', { session_id: 'active-session', cwd: '/tmp/workspace', source: 'compact' })
+  runHookWithPayload(dataDir, 'SessionStart', {
+    session_id: 'active-session',
+    cwd: '/tmp/workspace',
+    source: 'compact',
+    transcript_path: persistentTranscript(dataDir),
+  })
 
   const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
   assert.equal(state.aggregate_state, 'running')
   assert.equal(state.tasks['active-session'].state, 'running')
+})
+
+test('a transient background session never changes the visible state', () => {
+  const dataDir = makeDataDir()
+
+  runHookWithPayload(dataDir, 'SessionStart', { session_id: 'ambient-suggestion', cwd: '/tmp/workspace' })
+  runHook(dataDir, 'UserPromptSubmit', 'ambient-suggestion')
+  runHook(dataDir, 'PreToolUse', 'ambient-suggestion')
+  runHook(dataDir, 'PostToolUse', 'ambient-suggestion')
+
+  let state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'off')
+  assert.deepEqual(state.tasks, {})
+  assert.ok(state.ignored_sessions['ambient-suggestion'])
+
+  runHook(dataDir, 'Stop', 'ambient-suggestion')
+  state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'off')
+  assert.deepEqual(state.ignored_sessions, {})
+  assert.match(fs.readFileSync(path.join(dataDir, 'hook.log'), 'utf8'), /ignored=transient/)
+})
+
+test('an ignored session is promoted when a persistent transcript appears', () => {
+  const dataDir = makeDataDir()
+  runHookWithPayload(dataDir, 'SessionStart', { session_id: 'real-task', cwd: '/tmp/workspace' })
+
+  runHookWithPayload(dataDir, 'UserPromptSubmit', {
+    session_id: 'real-task',
+    cwd: '/tmp/workspace',
+    transcript_path: persistentTranscript(dataDir),
+  })
+
+  const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'running')
+  assert.equal(state.tasks['real-task'].state, 'running')
+  assert.deepEqual(state.ignored_sessions, {})
 })
 
 test('lifecycle events map to the expanded Codex states', () => {

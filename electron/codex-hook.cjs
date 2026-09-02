@@ -54,6 +54,16 @@ function taskId(payload) {
   return String(payload.session_id || payload.conversation_id || payload.thread_id || payload.turn_id || payload.cwd || 'default')
 }
 
+function hasPersistentTranscript(payload) {
+  const transcriptPath = typeof payload.transcript_path === 'string' ? payload.transcript_path : ''
+  return Boolean(transcriptPath) && fs.existsSync(transcriptPath)
+}
+
+function isTransientSessionStart(eventName, payload, tasks) {
+  if (eventName !== 'SessionStart' || hasPersistentTranscript(payload)) return false
+  return !Object.prototype.hasOwnProperty.call(tasks, taskId(payload))
+}
+
 function aggregate(tasks) {
   const values = Object.values(tasks)
   if (values.some((task) => task.state === 'blocked')) return 'blocked'
@@ -81,6 +91,38 @@ try {
   const id = taskId(payload)
   const now = Date.now()
   const tasks = { ...(snapshot.tasks || {}) }
+  const ignoredSessions = { ...(snapshot.ignored_sessions || {}) }
+  const promotedToPersistent = Object.prototype.hasOwnProperty.call(ignoredSessions, id)
+    && hasPersistentTranscript(payload)
+  if (promotedToPersistent) delete ignoredSessions[id]
+
+  const transientStart = isTransientSessionStart(eventName, payload, tasks)
+  const ignoredSession = transientStart
+    || (!promotedToPersistent && Object.prototype.hasOwnProperty.call(ignoredSessions, id))
+
+  if (ignoredSession) {
+    if (eventName === 'Stop' || eventName === 'SubagentStop' || eventName === 'SessionEnd') {
+      delete ignoredSessions[id]
+    } else {
+      ignoredSessions[id] = { updated_at: now }
+    }
+
+    for (const [sessionId, session] of Object.entries(ignoredSessions)) {
+      if (now - Number(session.updated_at || 0) >= runningTaskExpiryMs) delete ignoredSessions[sessionId]
+    }
+
+    const next = {
+      ...snapshot,
+      schema_version: stateVersion,
+      ignored_sessions: ignoredSessions,
+    }
+    fs.mkdirSync(dataDir, { recursive: true })
+    writeAtomic(statePath, `${JSON.stringify(next, null, 2)}\n`)
+    fs.appendFileSync(logPath, `${new Date(now).toISOString()} event=${eventName} state=${snapshot.aggregate_state || 'off'} task=${id} ignored=transient\n`)
+    process.stdout.write('{}\n')
+    return
+  }
+
   const trackedSessionEnded = state === 'off' && Object.prototype.hasOwnProperty.call(tasks, id)
 
   if (state === 'off' && !trackedSessionEnded) {
@@ -118,6 +160,7 @@ try {
       last_event: eventName,
       last_payload: payload,
       tasks,
+      ignored_sessions: ignoredSessions,
     }
     fs.mkdirSync(dataDir, { recursive: true })
     writeAtomic(statePath, `${JSON.stringify(next, null, 2)}\n`)
