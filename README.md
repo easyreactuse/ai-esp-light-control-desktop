@@ -1,6 +1,6 @@
 # AI ESP LIGHT CONTROL · Desktop
 
-The cross-platform desktop app for AI ESP LIGHT CONTROL, built with Electron, React, and TypeScript. It manages and manually controls ESP BLE lights, and it can translate Codex lifecycle events—running, complete, waiting for input, and more—into physical light signals.
+The cross-platform desktop app for AI ESP LIGHT CONTROL, built with Electron, React, and TypeScript. It manages and manually controls ESP BLE lights, and it can translate Codex and Antigravity lifecycle events—running, complete, waiting for input, and more—into physical light signals.
 
 Use it with the companion [ESP32-C3 Firmware](https://github.com/easyreactuse/ai-esp-light-control-firmware).
 
@@ -13,9 +13,12 @@ Use it with the companion [ESP32-C3 Firmware](https://github.com/easyreactuse/ai
 - Control solid color, brightness, blinking, rainbow chase, and synchronized color flow
 - Validate and send custom JSON commands up to 255 bytes
 - Subscribe to Notify and fall back to Read when a response times out
-- Detect running, complete, idle, attention-needed, and inactive states through Codex Hooks and inactivity timing
-- Configure an independent JSON light command for every Codex state
-- Keep BLE delivery and Codex automation running in the Electron background process when the control window is closed
+- Detect running, complete, idle, attention-needed, and inactive states through Codex and Antigravity lifecycle Hooks and inactivity timing
+- Configure an independent JSON light command for every lifecycle state
+- Keep BLE delivery and Hook automation running in the Electron background process when the control window is closed
+- Quick **Turn Off All Lights** action from the macOS Dock icon right-click menu and the system tray menu
+- Automatically turn off all lights when the computer enters sleep, and reconnect on wake
+- Start silently in the background without opening the main window when launched at login
 - Simplified Chinese and English interface, following the operating-system language by default with an in-app override
 
 ## Screenshots
@@ -63,12 +66,12 @@ The app supports:
 
 Choose the language from the selector in the app header. The preference is saved locally and restored on the next launch.
 
-## Codex automation
+## Codex & Antigravity automation
 
 1. Run the app and connect an ESP device.
-2. Open **Codex Automation** and select **Install integration**. The app merges its Hook commands into `~/.codex/hooks.json` without deleting existing Hooks.
-3. Alternatively, run `npm run hooks:install` in the project directory to install or repair the integration.
-4. Run `/hooks` in Codex to review and trust the new commands.
+2. Open **Codex Automation** and select **Install integration** on either the **Codex Hooks integration** card (`~/.codex/hooks.json`) or the **Antigravity Hooks integration** card (`~/.gemini/config/hooks.json`). Both integrations preserve existing Hooks.
+3. Alternatively, run `npm run hooks:install` in the project directory to install or repair both Codex and Antigravity integrations.
+4. For Codex, run `/hooks` in Codex to review and trust the new commands. Antigravity discovers `~/.gemini/config/hooks.json` automatically.
 
 Hook state is stored in `~/.codex/ble-light-desktop/state.json`, and `hook.log` is written in the same directory. This legacy data path remains unchanged so existing installations keep their settings after the product rename.
 
@@ -90,7 +93,7 @@ Default status mapping:
 | Blocked | Steady red |
 | Inactive (five minutes after idle) | Lights off |
 
-Status detection is event-driven. `UserPromptSubmit`, `PreToolUse`, and `PostToolUse` indicate active work. A normal `SessionStart` is idle, while `SessionStart(source: compact)` remains active during context compaction. `Stop` and `SubagentStop` indicate completion. `PermissionRequest` requires confirmation. Completed state returns to idle after its brief notification; running state also falls back to idle after five minutes with no new Hook event. Five more minutes without activity changes idle to inactive, and any new event cancels that timer.
+Status detection is event-driven. `UserPromptSubmit`, `PreInvocation`, `PreToolUse`, and `PostToolUse` indicate active work (`PreToolUse` enters waiting, and `PostToolUse` with an error triggers warning). A normal `SessionStart` is idle, while `SessionStart(source: compact)` remains active during context compaction. `Stop` and `SubagentStop` indicate completion (or blocked when terminated with an error). `PermissionRequest` requires confirmation. Completed state returns to idle after its brief notification; running state also falls back to idle after five minutes with no new Hook event. Five more minutes without activity changes idle to inactive, and any new event cancels that timer.
 
 The app does not inspect final response text, so words such as “error,” `failed`, or a question mark do not cause false state changes. Normal exit, archive, or session end can turn the lights off. A process forcibly terminated by the operating system may not emit a final Hook event.
 
@@ -107,7 +110,7 @@ npm run dist           # Package the app for the current operating system
 npm run dist:mac       # Build ad-hoc signed macOS DMG and ZIP packages
 npm run dist:win       # Build a Windows NSIS installer
 npm run dist:linux     # Build Linux AppImage and DEB packages
-npm run hooks:install  # Install or repair the Codex Hooks integration
+npm run hooks:install  # Install or repair Codex and Antigravity Hooks integrations
 ```
 
 Installers are written to `release/`. Build each operating-system package on its corresponding platform or CI runner. macOS development packages use an ad-hoc signature with a stable designated requirement so updates remain compatible between releases. Apple Developer ID signing is still recommended for trusted public distribution.
@@ -134,4 +137,4 @@ See the Firmware repository's [BLE_COMMANDS.md](https://github.com/easyreactuse/
 | Project | Purpose |
 |---|---|
 | [**AI ESP LIGHT CONTROL · Firmware**](https://github.com/easyreactuse/ai-esp-light-control-firmware) | ESP32-C3 firmware that drives the RGB board and traffic lights and implements the BLE JSON protocol |
-| **AI ESP LIGHT CONTROL · Desktop** (this repository) | BLE device management, manual controls, and Codex Hooks automation |
+| **AI ESP LIGHT CONTROL · Desktop** (this repository) | BLE device management, manual controls, and Codex / Antigravity Hooks automation |

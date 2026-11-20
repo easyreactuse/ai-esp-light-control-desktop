@@ -231,7 +231,7 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem(CODEX_SETTINGS_KEY) || '{}').syncStatusBar ?? true }
     catch { return true }
   })
-  const [integration, setIntegration] = useState<{ installed: boolean; upgraded?: boolean; path: string; logPath: string } | null>(null)
+  const [integration, setIntegration] = useState<HooksIntegrationStatus | null>(null)
   const [codexState, setCodexState] = useState<CodexState>('off')
   const [lastCodexEvent, setLastCodexEvent] = useState<{ receivedAt: string; kind: CodexState } | null>(null)
   const [appSettings, setAppSettings] = useState<DesktopAppSettings | null>(null)
@@ -376,10 +376,25 @@ export default function App() {
     setNotice('')
     try {
       const result = await window.codexIntegration.setInstalled(!(integration?.installed ?? false))
-      setIntegration({ ...result, logPath: integration?.logPath || '~/.codex/ble-light-desktop/hook.log' })
+      setIntegration((previous) => ({ ...previous, ...result, logPath: result.logPath || previous?.logPath || '~/.codex/ble-light-desktop/hook.log' }))
       setNotice(result.installed ? text.hooksInstalled : text.hooksRemoved)
     } catch (error) {
       setNotice(`${text.hooksConfigFailed}: ${friendlyError(error, locale, text)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function toggleAntigravityIntegration() {
+    setBusy(true)
+    setNotice('')
+    try {
+      const nextInstalled = !(integration?.antigravityInstalled ?? false)
+      const result = await window.codexIntegration.setAntigravityInstalled(nextInstalled)
+      setIntegration((previous) => ({ ...previous, ...result, logPath: result.logPath || previous?.logPath || '~/.codex/ble-light-desktop/hook.log' }))
+      setNotice(result.antigravityInstalled ? text.antigravityHooksInstalled : text.antigravityHooksRemoved)
+    } catch (error) {
+      setNotice(`${text.antigravityHooksConfigFailed}: ${friendlyError(error, locale, text)}`)
     } finally {
       setBusy(false)
     }
@@ -590,6 +605,16 @@ export default function App() {
                 <label className="switch-label"><span>{text.autoSend}</span><input type="checkbox" checked={automationEnabled} onChange={(event) => setAutomationEnabled(event.target.checked)} /><i /></label>
                 <label className="switch-label"><span>{text.syncStatusBar}</span><input type="checkbox" checked={syncStatusBar} onChange={(event) => setSyncStatusBar(event.target.checked)} /><i /></label>
                 <button className={integration?.installed ? 'ghost' : 'primary'} disabled={busy || !integration} onClick={toggleCodexIntegration}>{integration?.installed ? text.uninstall : text.install}</button>
+              </div>
+            </div>
+
+            <div className="integration-card">
+              <div className="integration-main">
+                <span className={`integration-icon ${integration?.antigravityInstalled ? 'ready' : ''}`}><Icon name="spark" /></span>
+                <div><strong>{text.antigravityHooksIntegration}</strong><p>{integration?.antigravityInstalled ? text.antigravityHooksReady : text.antigravityHooksNeeded}</p><code>{text.config}: {integration?.antigravityPath || '~/.gemini/config/hooks.json'} · {text.log}: {integration?.logPath || '~/.codex/ble-light-desktop/hook.log'}</code></div>
+              </div>
+              <div className="integration-actions">
+                <button className={integration?.antigravityInstalled ? 'ghost' : 'primary'} disabled={busy || !integration} onClick={toggleAntigravityIntegration}>{integration?.antigravityInstalled ? text.uninstall : text.install}</button>
               </div>
             </div>
 

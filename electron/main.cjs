@@ -24,6 +24,40 @@ let appSettings = { launchAtLogin: false, autoCheckUpdates: true }
 let updateState = { status: 'idle', currentVersion: app.getVersion() }
 let updateCheckPromise = null
 
+const ALL_OFF_COMMAND = '[{"output":"8_BIT_RGB","cmd":"off"},{"output":"TRAFFIC_LIGHT","light":[]}]'
+const LOGIN_LAUNCH_ARG = '--launched-at-login'
+
+function shouldStartHidden() {
+  if (process.argv.includes(LOGIN_LAUNCH_ARG)) return true
+  if (process.platform === 'darwin') {
+    const loginSettings = app.getLoginItemSettings()
+    return Boolean(loginSettings.wasOpenedAtLogin || loginSettings.wasOpenedAsHidden)
+  }
+  return false
+}
+
+function applyLaunchAtLoginSetting(enabled) {
+  if (process.platform === 'darwin') {
+    app.setLoginItemSettings({ openAtLogin: enabled, openAsHidden: enabled })
+  } else if (process.platform === 'win32') {
+    app.setLoginItemSettings({ openAtLogin: enabled, args: enabled ? [LOGIN_LAUNCH_ARG] : [] })
+  }
+}
+
+function turnOffAllLights({ rememberManual = false } = {}) {
+  if (rememberManual) {
+    lastCommand = ALL_OFF_COMMAND
+    lastCommandOwner = { owner: 'manual' }
+    void saveCodexSettings().catch(() => {})
+  }
+  if (!ble?.state().connected) return Promise.resolve()
+  return sendBleCommand(ALL_OFF_COMMAND).catch(() => {})
+}
+
+function handleSystemSuspend() {
+  void turnOffAllLights({ rememberManual: false })
+}
+
 function handleSystemResume() {
   ble?.resume().catch(() => {})
 }
@@ -45,6 +79,7 @@ async function loadAppSettings() {
   if (process.platform === 'darwin' || process.platform === 'win32') {
     const actual = app.getLoginItemSettings().openAtLogin
     appSettings.launchAtLogin = actual
+    if (actual) applyLaunchAtLoginSetting(true)
   }
 }
 
@@ -103,9 +138,11 @@ async function checkForAppUpdates() {
 }
 
 const HOOK_MARKER = 'codex-light-hook'
-const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V11'
+const HOOK_VERSION = 'CODEX_BLE_LIGHT_HOOK_V12'
 const HOOK_STATE_VERSION = 8
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Stop', 'SubagentStop']
+const ANTIGRAVITY_HOOK_NAME = 'ai-esp-light-control'
+const ANTIGRAVITY_HOOK_EVENTS = ['SessionStart', 'PreInvocation', 'PreToolUse', 'PostToolUse', 'Stop']
 const DEFAULT_CODEX_COMMANDS = {
   running: '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"effect":"breathe","period_ms":1800}',
   complete: '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":250}',
@@ -227,6 +264,10 @@ function hooksFilePath() {
   return path.join(app.getPath('home'), '.codex', 'hooks.json')
 }
 
+function antigravityHooksFilePath() {
+  return path.join(app.getPath('home'), '.gemini', 'config', 'hooks.json')
+}
+
 function hookDataDirectory() {
   return path.join(app.getPath('home'), '.codex', 'ble-light-desktop')
 }
@@ -263,13 +304,45 @@ function showMainWindow() {
   mainWindow.focus()
 }
 
+function isChineseSystemLocale() {
+  return String(app.getLocale() || '').toLowerCase().startsWith('zh')
+}
+
+function quickActionMenuLabels() {
+  if (isChineseSystemLocale()) {
+    return {
+      showApp: '显示 AI ESP LIGHT CONTROL',
+      turnOffAllLights: '关闭所有灯光',
+      quit: '退出',
+    }
+  }
+  return {
+    showApp: 'Show AI ESP LIGHT CONTROL',
+    turnOffAllLights: 'Turn Off All Lights',
+    quit: 'Quit',
+  }
+}
+
+function setupDockMenu() {
+  if (process.platform !== 'darwin' || !app.dock) return
+  const labels = quickActionMenuLabels()
+  app.dock.setMenu(Menu.buildFromTemplate([
+    {
+      label: labels.turnOffAllLights,
+      click: () => { void turnOffAllLights({ rememberManual: true }) },
+    },
+  ]))
+}
+
 function ensureStatusTray() {
   if (statusTray) return
+  const labels = quickActionMenuLabels()
   statusTray = new Tray(statusTrayImage(currentCodexState))
   statusTray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Show AI ESP LIGHT CONTROL', click: showMainWindow },
+    { label: labels.showApp, click: showMainWindow },
+    { label: labels.turnOffAllLights, click: () => { void turnOffAllLights({ rememberManual: true }) } },
     { type: 'separator' },
-    { label: 'Quit', click: () => app.quit() },
+    { label: labels.quit, click: () => app.quit() },
   ]))
   statusTray.on('click', showMainWindow)
 }
@@ -360,11 +433,35 @@ function removeOurHooks(config) {
   return next
 }
 
+async function readAntigravityHooksFile() {
+  try {
+    return JSON.parse(await fs.readFile(antigravityHooksFilePath(), 'utf8'))
+  } catch (error) {
+    if (error?.code === 'ENOENT') return {}
+    throw error
+  }
+}
+
+function removeOurAntigravityHooks(config) {
+  const next = { ...config }
+  delete next[ANTIGRAVITY_HOOK_NAME]
+  for (const [name, spec] of Object.entries(next)) {
+    if (spec && typeof spec === 'object' && JSON.stringify(spec).includes(HOOK_MARKER)) {
+      delete next[name]
+    }
+  }
+  return next
+}
+
+async function ensureInstalledHookBinary() {
+  await fs.mkdir(path.dirname(installedHookPath()), { recursive: true })
+  await fs.copyFile(path.join(__dirname, 'codex-hook.cjs'), installedHookPath())
+}
+
 async function setHooksInstalled(installed) {
   let config = removeOurHooks(await readHooksFile())
   if (installed) {
-    await fs.mkdir(path.dirname(installedHookPath()), { recursive: true })
-    await fs.copyFile(path.join(__dirname, 'codex-hook.cjs'), installedHookPath())
+    await ensureInstalledHookBinary()
     for (const event of HOOK_EVENTS) {
       const group = {
         ...(event === 'PreToolUse' || event === 'PostToolUse' || event === 'PostToolUseFailure' || event === 'PermissionRequest' || event === 'SubagentStop' ? { matcher: '.*' } : {}),
@@ -375,18 +472,74 @@ async function setHooksInstalled(installed) {
   }
   await fs.mkdir(path.dirname(hooksFilePath()), { recursive: true })
   await fs.writeFile(hooksFilePath(), `${JSON.stringify(config, null, 2)}\n`, 'utf8')
-  return { installed, path: hooksFilePath(), logPath: path.join(hookDataDirectory(), 'hook.log') }
+  const antigravity = await getAntigravityHooksStatus()
+  return {
+    installed,
+    path: hooksFilePath(),
+    logPath: path.join(hookDataDirectory(), 'hook.log'),
+    antigravityInstalled: antigravity.installed,
+    antigravityPath: antigravity.path,
+  }
+}
+
+async function setAntigravityHooksInstalled(installed) {
+  let config = removeOurAntigravityHooks(await readAntigravityHooksFile())
+  if (installed) {
+    await ensureInstalledHookBinary()
+    const hookSpec = {}
+    for (const event of ANTIGRAVITY_HOOK_EVENTS) {
+      const handler = { type: 'command', command: hookCommand(event), timeout: 5 }
+      hookSpec[event] = event === 'PreToolUse' || event === 'PostToolUse'
+        ? [{ matcher: '*', hooks: [handler] }]
+        : [handler]
+    }
+    config[ANTIGRAVITY_HOOK_NAME] = hookSpec
+  }
+  await fs.mkdir(path.dirname(antigravityHooksFilePath()), { recursive: true })
+  await fs.writeFile(antigravityHooksFilePath(), `${JSON.stringify(config, null, 2)}\n`, 'utf8')
+  return {
+    installed,
+    path: antigravityHooksFilePath(),
+    logPath: path.join(hookDataDirectory(), 'hook.log'),
+  }
+}
+
+async function getAntigravityHooksStatus() {
+  const config = await readAntigravityHooksFile()
+  const text = JSON.stringify(config)
+  const legacyInstalled = text.includes(HOOK_MARKER) && !text.includes(HOOK_VERSION)
+  if (legacyInstalled) {
+    await setAntigravityHooksInstalled(true)
+    return { installed: true, upgraded: true, path: antigravityHooksFilePath(), logPath: path.join(hookDataDirectory(), 'hook.log') }
+  }
+  return {
+    installed: text.includes(HOOK_MARKER) && text.includes(HOOK_VERSION),
+    upgraded: false,
+    path: antigravityHooksFilePath(),
+    logPath: path.join(hookDataDirectory(), 'hook.log'),
+  }
 }
 
 async function getHooksStatus() {
   const config = await readHooksFile()
   const text = JSON.stringify(config)
   const legacyInstalled = text.includes(HOOK_MARKER) && !text.includes(HOOK_VERSION)
+  let installed = text.includes(HOOK_MARKER) && text.includes(HOOK_VERSION)
+  let upgraded = false
   if (legacyInstalled) {
     await setHooksInstalled(true)
-    return { installed: true, upgraded: true, path: hooksFilePath(), logPath: path.join(hookDataDirectory(), 'hook.log') }
+    installed = true
+    upgraded = true
   }
-  return { installed: text.includes(HOOK_MARKER) && text.includes(HOOK_VERSION), upgraded: false, path: hooksFilePath(), logPath: path.join(hookDataDirectory(), 'hook.log') }
+  const antigravity = await getAntigravityHooksStatus()
+  return {
+    installed,
+    upgraded: upgraded || antigravity.upgraded,
+    path: hooksFilePath(),
+    logPath: path.join(hookDataDirectory(), 'hook.log'),
+    antigravityInstalled: antigravity.installed,
+    antigravityPath: antigravity.path,
+  }
 }
 
 async function readLastHookState() {
@@ -499,6 +652,12 @@ ipcMain.handle('codex:set-integration', (event, installed) => {
   return setHooksInstalled(installed)
 })
 
+ipcMain.handle('codex:set-antigravity-integration', async (event, installed) => {
+  if (event.sender !== mainWindow?.webContents || typeof installed !== 'boolean') throw new Error('Invalid request')
+  await setAntigravityHooksInstalled(installed)
+  return getHooksStatus()
+})
+
 ipcMain.handle('codex:last-state', (event) => {
   if (event.sender !== mainWindow?.webContents) throw new Error('Invalid sender')
   return readLastHookState()
@@ -542,7 +701,7 @@ ipcMain.handle('app:update-settings', async (event, settings) => {
   assertRenderer(event)
   if (!settings || typeof settings !== 'object') throw new Error('Invalid settings')
   if (typeof settings.launchAtLogin === 'boolean' && (process.platform === 'darwin' || process.platform === 'win32')) {
-    app.setLoginItemSettings({ openAtLogin: settings.launchAtLogin })
+    applyLaunchAtLoginSetting(settings.launchAtLogin)
     appSettings.launchAtLogin = app.getLoginItemSettings().openAtLogin
   }
   if (typeof settings.autoCheckUpdates === 'boolean') appSettings.autoCheckUpdates = settings.autoCheckUpdates
@@ -574,6 +733,7 @@ ipcMain.handle('app:install-update', (event) => {
   setImmediate(async () => {
     if (hookPollTimer) clearInterval(hookPollTimer)
     if (statusTrayBlinkTimer) clearInterval(statusTrayBlinkTimer)
+    powerMonitor.removeListener('suspend', handleSystemSuspend)
     powerMonitor.removeListener('resume', handleSystemResume)
     await Promise.resolve(ble?.shutdown()).catch(() => {})
     quitInProgress = true
@@ -585,12 +745,14 @@ ipcMain.handle('app:install-update', (event) => {
 app.whenReady().then(async () => {
   if (process.argv.includes('--install-hooks')) {
     await setHooksInstalled(true)
+    await setAntigravityHooksInstalled(true)
     app.quit()
     return
   }
   await Promise.all([loadCodexSettings(), loadAppSettings()])
   await resetHookState()
   configureUpdater()
+  setupDockMenu()
   updateStatusTray(currentCodexState)
   const savedDevice = await loadNativeBleDevice()
   ble = new NativeBleController({
@@ -603,8 +765,11 @@ app.whenReady().then(async () => {
     clearSavedDevice: clearNativeBleDevice,
     savedDevice,
   })
+  powerMonitor.on('suspend', handleSystemSuspend)
   powerMonitor.on('resume', handleSystemResume)
-  createWindow()
+  if (!shouldStartHidden()) {
+    createWindow()
+  }
   if (appSettings.autoCheckUpdates) {
     setTimeout(() => { void checkForAppUpdates() }, 3000)
   }
@@ -627,6 +792,7 @@ app.on('before-quit', (event) => {
 
   event.preventDefault()
   quitInProgress = true
+  powerMonitor.removeListener('suspend', handleSystemSuspend)
   powerMonitor.removeListener('resume', handleSystemResume)
   Promise.resolve(ble?.shutdown())
     .catch(() => {})

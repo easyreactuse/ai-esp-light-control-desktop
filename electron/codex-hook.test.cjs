@@ -28,6 +28,17 @@ function runHookWithPayload(dataDir, eventName, payload) {
     env: { ...process.env, CODEX_BLE_LIGHT_DATA_DIR: dataDir },
   })
   assert.equal(result.status, 0, result.stderr)
+  return result.stdout
+}
+
+function runAntigravityHookWithPayload(dataDir, eventName, payload) {
+  const result = spawnSync(process.execPath, [hookPath, eventName], {
+    input: JSON.stringify({ hookEventName: eventName, ...payload }),
+    encoding: 'utf8',
+    env: { ...process.env, CODEX_BLE_LIGHT_DATA_DIR: dataDir },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout
 }
 
 test('an untracked SessionEnd preserves the current aggregate state', () => {
@@ -177,5 +188,74 @@ test('a blocking state takes precedence over other active tasks', () => {
   runHookWithPayload(dataDir, 'Stop', { session_id: 'blocked-task', cwd: '/tmp/workspace', status: 'failed' })
 
   const state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'blocked')
+})
+
+test('Antigravity camelCase lifecycle events map to the expected states and return valid contracts', () => {
+  const dataDir = makeDataDir()
+  const transcriptPath = persistentTranscript(dataDir, 'transcript.jsonl')
+
+  let stdout = runAntigravityHookWithPayload(dataDir, 'SessionStart', {
+    conversationId: 'agy-1',
+    workspacePaths: ['/tmp/agy-workspace'],
+    transcriptPath,
+  })
+  assert.deepEqual(JSON.parse(stdout), {})
+  let state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'idle')
+  assert.equal(state.tasks['agy-1'].workspace, '/tmp/agy-workspace')
+
+  stdout = runAntigravityHookWithPayload(dataDir, 'PreInvocation', {
+    conversationId: 'agy-1',
+    cwd: '/tmp/agy-workspace',
+    transcriptPath,
+  })
+  assert.deepEqual(JSON.parse(stdout), {})
+  state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'running')
+
+  stdout = runAntigravityHookWithPayload(dataDir, 'PreToolUse', {
+    conversationId: 'agy-1',
+    cwd: '/tmp/agy-workspace',
+    toolCall: { id: 'toolu_1', name: 'run_command', args: { CommandLine: 'npm test' } },
+  })
+  assert.deepEqual(JSON.parse(stdout), { decision: 'allow' })
+  state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'waiting')
+
+  stdout = runAntigravityHookWithPayload(dataDir, 'PostToolUse', {
+    conversationId: 'agy-1',
+    cwd: '/tmp/agy-workspace',
+    error: 'exit status 1',
+  })
+  assert.deepEqual(JSON.parse(stdout), {})
+  state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'warning')
+
+  stdout = runAntigravityHookWithPayload(dataDir, 'PostToolUse', {
+    conversationId: 'agy-1',
+    cwd: '/tmp/agy-workspace',
+  })
+  assert.deepEqual(JSON.parse(stdout), {})
+  state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'running')
+
+  stdout = runAntigravityHookWithPayload(dataDir, 'Stop', {
+    conversationId: 'agy-1',
+    cwd: '/tmp/agy-workspace',
+    terminationReason: 'NO_TOOL_CALL',
+  })
+  assert.deepEqual(JSON.parse(stdout), {})
+  state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+  assert.equal(state.aggregate_state, 'complete')
+
+  stdout = runAntigravityHookWithPayload(dataDir, 'Stop', {
+    conversationId: 'agy-1',
+    cwd: '/tmp/agy-workspace',
+    terminationReason: 'ERROR',
+    error: 'Quota exhausted',
+  })
+  assert.deepEqual(JSON.parse(stdout), {})
+  state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
   assert.equal(state.aggregate_state, 'blocked')
 })

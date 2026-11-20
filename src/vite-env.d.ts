@@ -30,10 +30,20 @@ type CodexHookStatus = {
   receivedAt: string
 }
 
+type HooksIntegrationStatus = {
+  installed: boolean
+  upgraded?: boolean
+  path: string
+  logPath: string
+  antigravityInstalled?: boolean
+  antigravityPath?: string
+}
+
 interface CodexIntegrationApi {
-  getStatus(): Promise<{ installed: boolean; upgraded?: boolean; path: string; logPath: string }>
+  getStatus(): Promise<HooksIntegrationStatus>
   getLastState(): Promise<CodexHookStatus | null>
-  setInstalled(installed: boolean): Promise<{ installed: boolean; path: string; logPath: string }>
+  setInstalled(installed: boolean): Promise<HooksIntegrationStatus>
+  setAntigravityInstalled(installed: boolean): Promise<HooksIntegrationStatus>
   configure(settings: {
     enabled: boolean
     syncStatusBar: boolean

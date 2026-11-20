@@ -26,6 +26,7 @@ function readState() {
 }
 
 function hasFailureSignal(payload) {
+  if (typeof payload?.terminationReason === 'string' && payload.terminationReason === 'ERROR') return true
   const records = [payload, payload?.tool_response, payload?.result, payload?.response]
   const failureStatuses = new Set(['error', 'failed', 'failure', 'blocked', 'denied'])
   return records.some((value) => {
@@ -37,11 +38,11 @@ function hasFailureSignal(payload) {
 }
 
 function eventState(eventName, payload) {
-  if (eventName === 'UserPromptSubmit') return 'running'
+  if (eventName === 'UserPromptSubmit' || eventName === 'PreInvocation') return 'running'
   if (eventName === 'PreToolUse') return 'waiting'
   if (eventName === 'PostToolUseFailure') return 'warning'
-  if (eventName === 'PostToolUse') return hasFailureSignal(payload) ? 'warning' : 'running'
-  // Opening Codex creates a session, but does not mean it has started a task.
+  if (eventName === 'PostToolUse' || eventName === 'PostInvocation') return hasFailureSignal(payload) ? 'warning' : 'running'
+  // Opening Codex or Antigravity creates a session, but does not mean it has started a task.
   // `compact` is different: Codex emits it while continuing an active turn.
   if (eventName === 'SessionStart') return payload.source === 'compact' ? 'running' : 'idle'
   if (eventName === 'PermissionRequest') return 'confirmation'
@@ -51,12 +52,41 @@ function eventState(eventName, payload) {
 }
 
 function taskId(payload) {
-  return String(payload.session_id || payload.conversation_id || payload.thread_id || payload.turn_id || payload.cwd || 'default')
+  return String(
+    payload.session_id
+      || payload.conversation_id
+      || payload.conversationId
+      || payload.thread_id
+      || payload.turn_id
+      || payload.cwd
+      || (Array.isArray(payload.workspacePaths) && payload.workspacePaths[0])
+      || 'default',
+  )
 }
 
 function hasPersistentTranscript(payload) {
-  const transcriptPath = typeof payload.transcript_path === 'string' ? payload.transcript_path : ''
+  const transcriptPath = typeof payload.transcript_path === 'string'
+    ? payload.transcript_path
+    : typeof payload.transcriptPath === 'string'
+      ? payload.transcriptPath
+      : ''
   return Boolean(transcriptPath) && fs.existsSync(transcriptPath)
+}
+
+function isAntigravityPayload(payload) {
+  return Boolean(
+    typeof payload?.hookEventName === 'string'
+      || typeof payload?.conversationId === 'string'
+      || typeof payload?.transcriptPath === 'string'
+      || Array.isArray(payload?.workspacePaths),
+  )
+}
+
+function hookResponse(eventName, payload) {
+  if (isAntigravityPayload(payload) && eventName === 'PreToolUse') {
+    return '{"decision":"allow"}\n'
+  }
+  return '{}\n'
 }
 
 function isTransientSessionStart(eventName, payload, tasks) {
@@ -83,9 +113,11 @@ function writeAtomic(filePath, data) {
 }
 
 const input = readStdin()
+let responseOutput = fallbackEvent === 'PreToolUse' ? '{"decision":"allow"}\n' : '{}\n'
 try {
   const payload = input ? JSON.parse(input) : {}
-  const eventName = String(payload.hook_event_name || fallbackEvent)
+  const eventName = String(payload.hook_event_name || payload.hookEventName || fallbackEvent)
+  responseOutput = hookResponse(eventName, payload)
   const state = eventState(eventName, payload)
   const snapshot = readState()
   const id = taskId(payload)
@@ -119,7 +151,7 @@ try {
     fs.mkdirSync(dataDir, { recursive: true })
     writeAtomic(statePath, `${JSON.stringify(next, null, 2)}\n`)
     fs.appendFileSync(logPath, `${new Date(now).toISOString()} event=${eventName} state=${snapshot.aggregate_state || 'off'} task=${id} ignored=transient\n`)
-    process.stdout.write('{}\n')
+    process.stdout.write(responseOutput)
     return
   }
 
@@ -132,8 +164,12 @@ try {
     fs.mkdirSync(dataDir, { recursive: true })
     fs.appendFileSync(logPath, `${new Date(now).toISOString()} event=${eventName} state=${snapshot.aggregate_state || 'off'} task=${id} ignored=untracked\n`)
   } else {
+    const workspace = payload.cwd
+      || payload.workspace
+      || (Array.isArray(payload.workspacePaths) && payload.workspacePaths[0])
+      || null
     if (state === 'off') delete tasks[id]
-    else tasks[id] = { state, event: eventName, workspace: payload.cwd || payload.workspace || null, updated_at: now }
+    else tasks[id] = { state, event: eventName, workspace, updated_at: now }
 
     // Completed sessions are only relevant during the completion-to-idle window.
     // Without pruning, an unrelated event could make an old completed task look
@@ -170,7 +206,7 @@ try {
   try {
     fs.mkdirSync(dataDir, { recursive: true })
     fs.appendFileSync(logPath, `${new Date().toISOString()} event=${fallbackEvent} result=error detail=${String(error)}\n`)
-  } catch { /* The hook must never block Codex. */ }
+  } catch { /* The hook must never block Codex or Antigravity. */ }
 }
 
-process.stdout.write('{}\n')
+process.stdout.write(responseOutput)
