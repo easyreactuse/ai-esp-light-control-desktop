@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('codexIntegration', {
   getLastState: () => ipcRenderer.invoke('codex:last-state'),
   setInstalled: (installed) => ipcRenderer.invoke('codex:set-integration', installed),
   setAntigravityInstalled: (installed) => ipcRenderer.invoke('codex:set-antigravity-integration', installed),
+  setClaudeInstalled: (installed) => ipcRenderer.invoke('codex:set-claude-integration', installed),
   configure: (settings) => ipcRenderer.invoke('codex:configure', settings),
   onStatus: (listener) => {
     const handler = (_event, status) => listener(status)

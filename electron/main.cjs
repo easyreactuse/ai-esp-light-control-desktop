@@ -143,6 +143,10 @@ const HOOK_STATE_VERSION = 8
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Stop', 'SubagentStop']
 const ANTIGRAVITY_HOOK_NAME = 'ai-esp-light-control'
 const ANTIGRAVITY_HOOK_EVENTS = ['SessionStart', 'PreInvocation', 'PreToolUse', 'PostToolUse', 'Stop']
+// Claude Code shares Codex's hooks schema. SubagentStop is deliberately omitted:
+// subagents report the parent session_id, so it would mark the parent complete mid-turn.
+const CLAUDE_HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Stop', 'SessionEnd']
+const CLAUDE_TOOL_HOOK_EVENTS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest'])
 const DEFAULT_CODEX_COMMANDS = {
   running: '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"effect":"breathe","period_ms":1800}',
   complete: '{"output":"TRAFFIC_LIGHT","light":["GREEN"],"blink_ms":250}',
@@ -266,6 +270,11 @@ function hooksFilePath() {
 
 function antigravityHooksFilePath() {
   return path.join(app.getPath('home'), '.gemini', 'config', 'hooks.json')
+}
+
+function claudeSettingsFilePath() {
+  const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(app.getPath('home'), '.claude')
+  return path.join(configDir, 'settings.json')
 }
 
 function hookDataDirectory() {
@@ -453,6 +462,22 @@ function removeOurAntigravityHooks(config) {
   return next
 }
 
+async function readClaudeSettingsFile() {
+  try {
+    return JSON.parse(await fs.readFile(claudeSettingsFilePath(), 'utf8'))
+  } catch (error) {
+    if (error?.code === 'ENOENT') return {}
+    throw error
+  }
+}
+
+function removeOurClaudeHooks(config) {
+  if (!config.hooks || typeof config.hooks !== 'object') return { ...config }
+  const next = removeOurHooks(config)
+  if (Object.keys(next.hooks).length === 0) delete next.hooks
+  return next
+}
+
 async function ensureInstalledHookBinary() {
   await fs.mkdir(path.dirname(installedHookPath()), { recursive: true })
   await fs.copyFile(path.join(__dirname, 'codex-hook.cjs'), installedHookPath())
@@ -472,13 +497,62 @@ async function setHooksInstalled(installed) {
   }
   await fs.mkdir(path.dirname(hooksFilePath()), { recursive: true })
   await fs.writeFile(hooksFilePath(), `${JSON.stringify(config, null, 2)}\n`, 'utf8')
-  const antigravity = await getAntigravityHooksStatus()
+  const { upgraded: _upgraded, ...extras } = await otherIntegrationsStatus()
   return {
     installed,
     path: hooksFilePath(),
     logPath: path.join(hookDataDirectory(), 'hook.log'),
+    ...extras,
+  }
+}
+
+async function otherIntegrationsStatus() {
+  const antigravity = await getAntigravityHooksStatus()
+  const claude = await getClaudeHooksStatus()
+  return {
+    upgraded: Boolean(antigravity.upgraded || claude.upgraded),
     antigravityInstalled: antigravity.installed,
     antigravityPath: antigravity.path,
+    claudeInstalled: claude.installed,
+    claudePath: claude.path,
+  }
+}
+
+async function setClaudeHooksInstalled(installed) {
+  const config = removeOurClaudeHooks(await readClaudeSettingsFile())
+  if (installed) {
+    await ensureInstalledHookBinary()
+    config.hooks = { ...(config.hooks || {}) }
+    for (const event of CLAUDE_HOOK_EVENTS) {
+      const group = {
+        ...(CLAUDE_TOOL_HOOK_EVENTS.has(event) ? { matcher: '*' } : {}),
+        hooks: [{ type: 'command', command: hookCommand(event), timeout: 5 }],
+      }
+      config.hooks[event] = [...(Array.isArray(config.hooks[event]) ? config.hooks[event] : []), group]
+    }
+  }
+  await fs.mkdir(path.dirname(claudeSettingsFilePath()), { recursive: true })
+  await fs.writeFile(claudeSettingsFilePath(), `${JSON.stringify(config, null, 2)}\n`, 'utf8')
+  return {
+    installed,
+    path: claudeSettingsFilePath(),
+    logPath: path.join(hookDataDirectory(), 'hook.log'),
+  }
+}
+
+async function getClaudeHooksStatus() {
+  const config = await readClaudeSettingsFile()
+  const text = JSON.stringify(config.hooks || {})
+  const legacyInstalled = text.includes(HOOK_MARKER) && !text.includes(HOOK_VERSION)
+  if (legacyInstalled) {
+    await setClaudeHooksInstalled(true)
+    return { installed: true, upgraded: true, path: claudeSettingsFilePath(), logPath: path.join(hookDataDirectory(), 'hook.log') }
+  }
+  return {
+    installed: text.includes(HOOK_MARKER) && text.includes(HOOK_VERSION),
+    upgraded: false,
+    path: claudeSettingsFilePath(),
+    logPath: path.join(hookDataDirectory(), 'hook.log'),
   }
 }
 
@@ -531,14 +605,13 @@ async function getHooksStatus() {
     installed = true
     upgraded = true
   }
-  const antigravity = await getAntigravityHooksStatus()
+  const extras = await otherIntegrationsStatus()
   return {
+    ...extras,
     installed,
-    upgraded: upgraded || antigravity.upgraded,
+    upgraded: upgraded || extras.upgraded,
     path: hooksFilePath(),
     logPath: path.join(hookDataDirectory(), 'hook.log'),
-    antigravityInstalled: antigravity.installed,
-    antigravityPath: antigravity.path,
   }
 }
 
@@ -658,6 +731,12 @@ ipcMain.handle('codex:set-antigravity-integration', async (event, installed) => 
   return getHooksStatus()
 })
 
+ipcMain.handle('codex:set-claude-integration', async (event, installed) => {
+  if (event.sender !== mainWindow?.webContents || typeof installed !== 'boolean') throw new Error('Invalid request')
+  await setClaudeHooksInstalled(installed)
+  return getHooksStatus()
+})
+
 ipcMain.handle('codex:last-state', (event) => {
   if (event.sender !== mainWindow?.webContents) throw new Error('Invalid sender')
   return readLastHookState()
@@ -746,6 +825,7 @@ app.whenReady().then(async () => {
   if (process.argv.includes('--install-hooks')) {
     await setHooksInstalled(true)
     await setAntigravityHooksInstalled(true)
+    await setClaudeHooksInstalled(true)
     app.quit()
     return
   }

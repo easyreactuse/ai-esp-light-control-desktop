@@ -1,6 +1,6 @@
 # AI ESP LIGHT CONTROL · Desktop
 
-The cross-platform desktop app for AI ESP LIGHT CONTROL, built with Electron, React, and TypeScript. It manages and manually controls ESP BLE lights, and it can translate Codex and Antigravity lifecycle events—running, complete, waiting for input, and more—into physical light signals.
+The cross-platform desktop app for AI ESP LIGHT CONTROL, built with Electron, React, and TypeScript. It manages and manually controls ESP BLE lights, and it can translate Codex, Antigravity, and Claude Code lifecycle events—running, complete, waiting for input, and more—into physical light signals.
 
 Use it with the companion [ESP32-C3 Firmware](https://github.com/easyreactuse/ai-esp-light-control-firmware).
 
@@ -13,7 +13,7 @@ Use it with the companion [ESP32-C3 Firmware](https://github.com/easyreactuse/ai
 - Control solid color, brightness, blinking, rainbow chase, and synchronized color flow
 - Validate and send custom JSON commands up to 255 bytes
 - Subscribe to Notify and fall back to Read when a response times out
-- Detect running, complete, idle, attention-needed, and inactive states through Codex and Antigravity lifecycle Hooks and inactivity timing
+- Detect running, complete, idle, attention-needed, and inactive states through Codex, Antigravity, and Claude Code lifecycle Hooks and inactivity timing
 - Configure an independent JSON light command for every lifecycle state
 - Keep BLE delivery and Hook automation running in the Electron background process when the control window is closed
 - Quick **Turn Off All Lights** action from the macOS Dock icon right-click menu and the system tray menu
@@ -66,12 +66,14 @@ The app supports:
 
 Choose the language from the selector in the app header. The preference is saved locally and restored on the next launch.
 
-## Codex & Antigravity automation
+## Codex, Antigravity & Claude Code automation
 
 1. Run the app and connect an ESP device.
-2. Open **Codex Automation** and select **Install integration** on either the **Codex Hooks integration** card (`~/.codex/hooks.json`) or the **Antigravity Hooks integration** card (`~/.gemini/config/hooks.json`). Both integrations preserve existing Hooks.
-3. Alternatively, run `npm run hooks:install` in the project directory to install or repair both Codex and Antigravity integrations.
-4. For Codex, run `/hooks` in Codex to review and trust the new commands. Antigravity discovers `~/.gemini/config/hooks.json` automatically.
+2. Open **Codex Automation** and select **Install integration** on the **Codex Hooks integration** card (`~/.codex/hooks.json`), the **Antigravity Hooks integration** card (`~/.gemini/config/hooks.json`), or the **Claude Code Hooks integration** card (`~/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json` when set). All integrations preserve existing Hooks and settings.
+3. Alternatively, run `npm run hooks:install` in the project directory to install or repair the Codex, Antigravity, and Claude Code integrations.
+4. For Codex, run `/hooks` in Codex to review and trust the new commands. Antigravity discovers `~/.gemini/config/hooks.json` automatically. For Claude Code, restart running sessions (or open `/hooks` to review the change) so the new Hooks are loaded.
+
+The Claude Code integration registers `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Stop`, and `SessionEnd`. `SubagentStop` is intentionally not registered because subagents share the parent session ID and would mark the main task complete while it is still running. The hook always returns an empty JSON object, so it never approves, denies, or blocks Claude Code tool calls.
 
 Hook state is stored in `~/.codex/ble-light-desktop/state.json`, and `hook.log` is written in the same directory. This legacy data path remains unchanged so existing installations keep their settings after the product rename.
 
@@ -110,7 +112,7 @@ npm run dist           # Package the app for the current operating system
 npm run dist:mac       # Build ad-hoc signed macOS DMG and ZIP packages
 npm run dist:win       # Build a Windows NSIS installer
 npm run dist:linux     # Build Linux AppImage and DEB packages
-npm run hooks:install  # Install or repair Codex and Antigravity Hooks integrations
+npm run hooks:install  # Install or repair Codex, Antigravity, and Claude Code Hooks integrations
 ```
 
 Installers are written to `release/`. Build each operating-system package on its corresponding platform or CI runner. macOS development packages use an ad-hoc signature with a stable designated requirement so updates remain compatible between releases. Apple Developer ID signing is still recommended for trusted public distribution.
@@ -137,4 +139,4 @@ See the Firmware repository's [BLE_COMMANDS.md](https://github.com/easyreactuse/
 | Project | Purpose |
 |---|---|
 | [**AI ESP LIGHT CONTROL · Firmware**](https://github.com/easyreactuse/ai-esp-light-control-firmware) | ESP32-C3 firmware that drives the RGB board and traffic lights and implements the BLE JSON protocol |
-| **AI ESP LIGHT CONTROL · Desktop** (this repository) | BLE device management, manual controls, and Codex / Antigravity Hooks automation |
+| **AI ESP LIGHT CONTROL · Desktop** (this repository) | BLE device management, manual controls, and Codex / Antigravity / Claude Code Hooks automation |

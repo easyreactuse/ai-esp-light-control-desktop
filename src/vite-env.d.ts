@@ -37,6 +37,8 @@ type HooksIntegrationStatus = {
   logPath: string
   antigravityInstalled?: boolean
   antigravityPath?: string
+  claudeInstalled?: boolean
+  claudePath?: string
 }
 
 interface CodexIntegrationApi {
@@ -44,6 +46,7 @@ interface CodexIntegrationApi {
   getLastState(): Promise<CodexHookStatus | null>
   setInstalled(installed: boolean): Promise<HooksIntegrationStatus>
   setAntigravityInstalled(installed: boolean): Promise<HooksIntegrationStatus>
+  setClaudeInstalled(installed: boolean): Promise<HooksIntegrationStatus>
   configure(settings: {
     enabled: boolean
     syncStatusBar: boolean

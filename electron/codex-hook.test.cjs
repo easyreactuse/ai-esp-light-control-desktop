@@ -259,3 +259,33 @@ test('Antigravity camelCase lifecycle events map to the expected states and retu
   state = JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
   assert.equal(state.aggregate_state, 'blocked')
 })
+
+test('Claude Code lifecycle events map to the expected states and never return a permission decision', () => {
+  const dataDir = makeDataDir()
+  const transcriptPath = persistentTranscript(dataDir, 'claude-session.jsonl')
+  const base = { session_id: 'claude-1', transcript_path: transcriptPath, cwd: '/tmp/claude-workspace', permission_mode: 'default' }
+  const readState = () => JSON.parse(fs.readFileSync(path.join(dataDir, 'state.json'), 'utf8'))
+
+  const steps = [
+    ['SessionStart', { source: 'startup' }, 'idle'],
+    ['UserPromptSubmit', { prompt: 'fix the tests' }, 'running'],
+    ['PreToolUse', { tool_name: 'Bash', tool_input: { command: 'npm test' } }, 'waiting'],
+    ['PermissionRequest', { tool_name: 'Bash', tool_input: { command: 'rm -rf build' } }, 'confirmation'],
+    ['PostToolUse', { tool_name: 'Bash', tool_response: { stdout: 'ok', stderr: '', interrupted: false } }, 'running'],
+    ['PostToolUseFailure', { tool_name: 'Bash', error: 'exit code 1' }, 'warning'],
+    ['SessionStart', { source: 'compact' }, 'running'],
+    ['Stop', { stop_hook_active: false }, 'complete'],
+  ]
+  for (const [eventName, payload, expected] of steps) {
+    const stdout = runHookWithPayload(dataDir, eventName, { ...base, ...payload })
+    assert.deepEqual(JSON.parse(stdout), {}, eventName)
+    const state = readState()
+    assert.equal(state.aggregate_state, expected, eventName)
+    assert.equal(state.tasks['claude-1'].workspace, '/tmp/claude-workspace', eventName)
+  }
+
+  runHookWithPayload(dataDir, 'SessionEnd', { ...base, reason: 'prompt_input_exit' })
+  const state = readState()
+  assert.equal(state.aggregate_state, 'off')
+  assert.equal(state.tasks['claude-1'], undefined)
+})

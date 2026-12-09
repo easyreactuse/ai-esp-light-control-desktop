@@ -110,13 +110,14 @@ function validateProtocolCommand(command: string, text: Copy) {
   }
 }
 
-const Icon = ({ name }: { name: 'device' | 'control' | 'bluetooth' | 'spark' | 'codex' | 'settings' }) => {
+const Icon = ({ name }: { name: 'device' | 'control' | 'bluetooth' | 'spark' | 'codex' | 'claude' | 'settings' }) => {
   const paths = {
     device: <><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 7h8M9 17h6"/></>,
     control: <><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></>,
     bluetooth: <path d="m12 3 5 4.5-5 4.5 5 4.5-5 4.5V3ZM7 7l10 9.5M7 17l10-9.5"/>,
     spark: <path d="m12 3 1.5 4.5L18 9l-4.5 1.5L12 15l-1.5-4.5L6 9l4.5-1.5L12 3Zm6 11 .8 2.2L21 17l-2.2.8L18 20l-.8-2.2L15 17l2.2-.8L18 14Z"/>,
     codex: <><path d="M8.5 3.5h7l3.5 6v5l-3.5 6h-7l-3.5-6v-5l3.5-6Z"/><path d="m9 9 3-2 3 2v6l-3 2-3-2V9Z"/></>,
+    claude: <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M12 15h5"/></>,
     settings: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.09A1.7 1.7 0 0 0 8.5 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.09A1.7 1.7 0 0 0 4.6 8.5a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.09A1.7 1.7 0 0 0 15.5 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.14.38.36.72.66 1 .3.27.68.41 1.08.4H21v4h-.09A1.7 1.7 0 0 0 19.4 15Z"/></>,
   }
   return <svg viewBox="0 0 24 24" aria-hidden="true">{paths[name]}</svg>
@@ -400,6 +401,21 @@ export default function App() {
     }
   }
 
+  async function toggleClaudeIntegration() {
+    setBusy(true)
+    setNotice('')
+    try {
+      const nextInstalled = !(integration?.claudeInstalled ?? false)
+      const result = await window.codexIntegration.setClaudeInstalled(nextInstalled)
+      setIntegration((previous) => ({ ...previous, ...result, logPath: result.logPath || previous?.logPath || '~/.codex/ble-light-desktop/hook.log' }))
+      setNotice(result.claudeInstalled ? text.claudeHooksInstalled : text.claudeHooksRemoved)
+    } catch (error) {
+      setNotice(`${text.claudeHooksConfigFailed}: ${friendlyError(error, locale, text)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function updateCodexCommand(state: CodexState, command: string) {
     setCodexMapping((previous) => ({ ...previous, [state]: { ...previous[state], command } }))
   }
@@ -615,6 +631,16 @@ export default function App() {
               </div>
               <div className="integration-actions">
                 <button className={integration?.antigravityInstalled ? 'ghost' : 'primary'} disabled={busy || !integration} onClick={toggleAntigravityIntegration}>{integration?.antigravityInstalled ? text.uninstall : text.install}</button>
+              </div>
+            </div>
+
+            <div className="integration-card">
+              <div className="integration-main">
+                <span className={`integration-icon ${integration?.claudeInstalled ? 'ready' : ''}`}><Icon name="claude" /></span>
+                <div><strong>{text.claudeHooksIntegration}</strong><p>{integration?.claudeInstalled ? text.claudeHooksReady : text.claudeHooksNeeded}</p><code>{text.config}: {integration?.claudePath || '~/.claude/settings.json'} · {text.log}: {integration?.logPath || '~/.codex/ble-light-desktop/hook.log'}</code></div>
+              </div>
+              <div className="integration-actions">
+                <button className={integration?.claudeInstalled ? 'ghost' : 'primary'} disabled={busy || !integration} onClick={toggleClaudeIntegration}>{integration?.claudeInstalled ? text.uninstall : text.install}</button>
               </div>
             </div>
 
