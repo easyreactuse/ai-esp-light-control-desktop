@@ -1,5 +1,4 @@
-Claude Code 联动
+灯光状态防抖
 
-- 新增 Claude Code 生命周期 Hooks 集成（~/.claude/settings.json，支持 CLAUDE_CONFIG_DIR），与 Codex、Antigravity 共享灯光状态映射。
-- 安装与卸载时保留已有设置和用户自定义 Hooks。
-- 设置页新增 Claude Code 集成卡片，`npm run hooks:install` 同时安装 Claude Code Hooks。
+- Agent 状态变化后等待 1 秒再更新灯光，短时间内的连续状态切换只发送最终状态。
+- 状态与灯光命令未变化时不再重复发送蓝牙命令。

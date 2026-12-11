@@ -13,6 +13,8 @@ let statusTrayBlinkTimer = null
 let currentCodexState = 'off'
 let ble = null
 let hookPollTimer = null
+let codexLightDebounceTimer = null
+let pendingCodexLightState = null
 let lastHookStateKey = ''
 let quitInProgress = false
 let codexSettings = null
@@ -26,6 +28,8 @@ let updateCheckPromise = null
 
 const ALL_OFF_COMMAND = '[{"output":"8_BIT_RGB","cmd":"off"},{"output":"TRAFFIC_LIGHT","light":[]}]'
 const LOGIN_LAUNCH_ARG = '--launched-at-login'
+// Agent state changes are debounced so rapid hook bursts settle before a BLE write.
+const CODEX_LIGHT_DEBOUNCE_MS = 1000
 
 function shouldStartHidden() {
   if (process.argv.includes(LOGIN_LAUNCH_ARG)) return true
@@ -246,13 +250,31 @@ async function applyCodexState(state, { force = false } = {}) {
   const command = commandForCodexState(state.kind)
   if (typeof command !== 'string' || !command) return
   if (passiveStateShouldPreserveManualChoice(state.kind)) return
-  if (!force && state.kind === 'running' && lastCommandOwner?.owner === 'codex'
-      && lastCommandOwner.codexState === 'running' && lastCommand === command) return
+  // Same agent state and same command as the last one sent: nothing to do over BLE.
+  if (!force && lastCommandOwner?.owner === 'codex'
+      && lastCommandOwner.codexState === state.kind && lastCommand === command) return
 
   lastCommand = command
   lastCommandOwner = { owner: 'codex', codexState: state.kind }
   void saveCodexSettings().catch(() => {})
   if (ble?.state().connected) await sendBleCommand(command)
+}
+
+function scheduleCodexLightState(state) {
+  pendingCodexLightState = state
+  if (codexLightDebounceTimer) clearTimeout(codexLightDebounceTimer)
+  codexLightDebounceTimer = setTimeout(() => {
+    codexLightDebounceTimer = null
+    const latest = pendingCodexLightState
+    pendingCodexLightState = null
+    void applyCodexState(latest).catch(() => {})
+  }, CODEX_LIGHT_DEBOUNCE_MS)
+}
+
+function cancelCodexLightDebounce() {
+  if (codexLightDebounceTimer) clearTimeout(codexLightDebounceTimer)
+  codexLightDebounceTimer = null
+  pendingCodexLightState = null
 }
 
 async function restoreLightAfterConnection() {
@@ -632,7 +654,7 @@ async function pollHookState() {
     if (key === lastHookStateKey) return
     lastHookStateKey = key
     updateStatusTray(state.kind)
-    await applyCodexState(state).catch(() => {})
+    scheduleCodexLightState(state)
     mainWindow?.webContents.send('codex:status', state)
   } catch { /* The state file is created by the first Codex event. */ }
 }
@@ -811,6 +833,7 @@ ipcMain.handle('app:install-update', (event) => {
   if (updateState.status !== 'downloaded') throw new Error('Update is not ready to install')
   setImmediate(async () => {
     if (hookPollTimer) clearInterval(hookPollTimer)
+    cancelCodexLightDebounce()
     if (statusTrayBlinkTimer) clearInterval(statusTrayBlinkTimer)
     powerMonitor.removeListener('suspend', handleSystemSuspend)
     powerMonitor.removeListener('resume', handleSystemResume)
@@ -867,6 +890,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', (event) => {
   if (hookPollTimer) clearInterval(hookPollTimer)
+  cancelCodexLightDebounce()
   if (statusTrayBlinkTimer) clearInterval(statusTrayBlinkTimer)
   if (quitInProgress) return
 
